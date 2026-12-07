@@ -47,7 +47,7 @@ git checkout -- src README.md test && python3 tools/localize-tw.py
 詞表左側寫**簡體**（先套詞表、再過 OpenCC），覆寫（`overrides.map`）左側寫**繁體**
 （最後套用）。條目不可含 ASCII，置換結果也不可含自己的左側（會每跑一次疊一層，產生器會擋）。
 
-## 上游改版怎麼更新
+## 上游改版怎麼更新（重上 patch）
 
 ```bash
 ./tools/refresh.sh              # 對齊 upstream/main（原作者 repo）
@@ -55,8 +55,21 @@ git checkout -- src README.md test && python3 tools/localize-tw.py
 git push origin HEAD            # 推回你自己的 fork
 ```
 
-它會把上游原始檔一字不改蓋回來 → 重跑產生器 → 跑上游自帶的兩套測試 → 顯示差異。
-上游新增的文案如果出現新的簡體詞，把它加進詞表即可（未命中的舊條目無害，留給未來版本）。
+五個步驟，全部自動：抓上游 → 把原始檔一字不改蓋回工作區 → 重跑產生器 →
+跑上游自帶的兩套測試 → 顯示差異。**不必手動合併翻譯**（衝突會沒完沒了），
+也不必重裝外掛：profile 是 `link:` 安裝，檔案換了、重啟 App 就生效。
+
+看輸出時盯三件事：
+
+| 輸出 | 意思 | 該做什麼 |
+|---|---|---|
+| `上游沒有新提交` | 只是重跑一次，確認產出可重現 | 沒事的，`git status` 應該乾淨 |
+| `?? src/xxx.js` | 上游新增了檔案 | 產生器已自動翻譯它（glob 掃 `src/**/*.js`、`test/*.mjs`），`git add -A` 一併納入 |
+| `D  src/xxx.js` | 上游刪了檔案，工作區還留著 | `git rm` 掉它（`git restore` 不會刪檔） |
+| 產生器報 `殘留簡體字 …` | 有新文案的字 OpenCC 沒轉到 | 把它加進 `tools/terminology-tw.json` 再重跑 |
+
+上游新增的**用語**（OpenCC 會轉字、但語氣仍是大陸用法）不會報錯，只能靠
+`git diff -- src README.md` 掃一眼；看到就補一條詞表。未命中的舊條目無害，留給未來版本。
 
 ## 遠端
 

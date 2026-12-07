@@ -43,6 +43,8 @@ node test/render.mjs | tail -1
 
 bold "[4/5] 與目前這版（已翻譯）的差異"
 git --no-pager diff --stat
+echo "檔案異動（?? 是上游新增、還沒納入版控的檔案；D 是上游已刪除但工作區還在）："
+git --no-pager status --short --untracked-files=all
 echo
 echo "逐句檢查（看是否有新文案還沒進詞表、或語感要調）："
 echo "  git --no-pager diff -- src README.md | grep '^[+-]' | grep -v '^[+-][+-]'"
