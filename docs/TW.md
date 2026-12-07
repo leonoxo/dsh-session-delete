@@ -50,12 +50,24 @@ git checkout -- src README.md test && python3 tools/localize-tw.py
 ## 上游改版怎麼更新
 
 ```bash
-./tools/refresh.sh              # 對齊 origin/main
+./tools/refresh.sh              # 對齊 upstream/main（原作者 repo）
 ./tools/refresh.sh v0.7.0       # 或指定 tag／commit
+git push origin HEAD            # 推回你自己的 fork
 ```
 
 它會把上游原始檔一字不改蓋回來 → 重跑產生器 → 跑上游自帶的兩套測試 → 顯示差異。
 上游新增的文案如果出現新的簡體詞，把它加進詞表即可（未命中的舊條目無害，留給未來版本）。
+
+## 遠端
+
+| remote | 指向 | 用途 |
+|---|---|---|
+| `origin` | `github.com/leonoxo/dsh-session-delete` | 你自己的 fork，日常提交與推送 |
+| `upstream` | `github.com/xohmai/dsh-session-delete` | 原作者 repo，只用來抓新版 |
+
+要讓別人（或別台機器）用這份繁體版，也可以直接從 fork 安裝：
+`dsh plugin --profile desktop add "github:leonoxo/dsh-session-delete#<commit-sha>"`——
+但本機建議維持 `link:` 安裝，改詞表重跑就生效，不必每次 push。
 
 ## 測試
 
