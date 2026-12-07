@@ -36,8 +36,20 @@ TOOL = Path(__file__).resolve().parent
 PHRASE = OpenCC("s2twp")  # 字 + 詞
 CHAR = OpenCC("s2t")      # 逐字（驗證簡體殘留用）
 
-CODE_FILES = ["src/index.js", "src/client.js", "README.md", "test/smoke.mjs", "test/render.mjs"]
 DESC_FILES = ["package.json"]
+
+
+def code_files() -> list[str]:
+    """要翻譯的檔案：src 下所有 .js、test 下所有 .mjs、README。
+
+    用 glob 而不是寫死清單——上游若新增／改名檔案，重跑就會自動涵蓋，
+    不會出現「新檔案忘了翻」的漏網之魚。
+    """
+    paths = sorted(ROOT.glob("src/**/*.js")) + sorted(ROOT.glob("test/*.mjs"))
+    readme = ROOT / "README.md"
+    if readme.exists():
+        paths.append(readme)
+    return [p.relative_to(ROOT).as_posix() for p in paths]
 
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 ASCII = re.compile(r"[\x00-\x7f]")
@@ -126,14 +138,16 @@ def main() -> int:
 
     hits = {bad: 0 for bad, _ in table}
     changed: list[str] = []
-    for rel in CODE_FILES:
+    files = code_files()
+    for rel in files:
         text = (ROOT / rel).read_text(encoding="utf-8")
         for bad, _ in table:
             if bad in text:
                 hits[bad] += text.count(bad)
 
     problems = 0
-    for rel in CODE_FILES:
+    print(f"檢查檔案：{'、'.join(files)}")
+    for rel in files:
         result = convert_file(rel, table, overrides)
         if result is None:
             print(f"  = {rel}（已是臺灣繁體）")
