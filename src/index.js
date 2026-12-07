@@ -1,63 +1,63 @@
 /**
  * dsh-session-delete — Host half.
  *
- * 本机 HTTP 路由（Cache-Control: no-store）。两道准入防线（见 requestRejection）：
- *   1. DSH 官方的 Host/Origin 围栏 + 浏览器认证（connection.requestRejection，
- *      挡 DNS rebinding；旧版宿主无此服务时跳过）；
- *   2. 非 GET 要求自定义头 `x-dsh-plugin: session-delete` 作最低限度 CSRF 防线——
- *      自定义头跨域必触发预检，而本服务不答 CORS 预检。
- *   GET  /api/session-delete/list           全量会话清单（清理面板数据源）
- *   GET  /api/session-delete/preview?id=    单会话删除预览
- *   POST /api/session-delete/delete         { id, cascade? } 归档 + 移入回收站（默认连带全部子代理子会话）
- *   GET  /api/session-delete/trash          回收站清单
- *   POST /api/session-delete/restore        { entry } 原位还原 + 自动解除归档（连带随删的子会话）
- *   POST /api/session-delete/unarchive      { id } 在线解除归档（旧版回退 501）
- *   POST /api/session-delete/purge          { entry? , all? } 彻底删除（保留归档隐藏）
+ * 本機 HTTP 路由（Cache-Control: no-store）。兩道放行防線（見 requestRejection）：
+ *   1. DSH 官方的 Host/Origin 圍欄 + 瀏覽器認證（connection.requestRejection，
+ *      擋 DNS rebinding；舊版宿主無此服務時跳過）；
+ *   2. 非 GET 要求自訂標頭 `x-dsh-plugin: session-delete` 作最低限度 CSRF 防線——
+ *      自訂標頭跨域必觸發預檢，而本服務不答 CORS 預檢。
+ *   GET  /api/session-delete/list           全量工作階段清單（清理面板資料源）
+ *   GET  /api/session-delete/preview?id=    單工作階段刪除預覽
+ *   POST /api/session-delete/delete         { id, cascade? } 歸檔 + 移入資源回收筒（預設連帶全部子代理子工作階段）
+ *   GET  /api/session-delete/trash          資源回收筒清單
+ *   POST /api/session-delete/restore        { entry } 原位還原 + 自動解除歸檔（連帶隨刪的子工作階段）
+ *   POST /api/session-delete/unarchive      { id } 線上解除歸檔（舊版回退 501）
+ *   POST /api/session-delete/purge          { entry? , all? } 永久刪除（保留歸檔隱藏）
  *
- * 删除流水线（顺序不可换；根会话与级联子会话共用，见 trashOne）：
- *   1. 运行保护：agents.get(id) 存在且 status !== 'idle' → 拒绝（根会话）/
- *      跳过并上报（级联子会话，见 deleteSession 的 cascade.skippedRunning）
- *   2. workspaceRegistry.archiveSession(id) —— 必须在文件移动之前调用：
- *      官方实现要求会话「live 或仍在持久化清单中」，归档后宿主会向客户端
- *      广播 host/archived-sessions-changed，侧栏即时隐藏；
- *   3. sessionPersistence.locate(header) 定位真实磁盘目录（不硬编码路径）；
- *   4. rename 移入 <DSH_HOME>/trash/sessions/<时间戳>-<转义id>/data/（回收站；
- *      id 经 encodeEntrySegment 转义成文件系统安全片段，见 ID_RE 注释 / issue #3）；
- *   5. 归档 id 保留（keptHidden），运行期间永不摘除：
- *      客户端侧栏的行来自内存 list store——只有 host/session-removed 帧
- *      （仅 live 会话 dispose 时宿主才发）或全新的 session.list 基线才能把
- *      行移除；冷会话被删后宿主不发任何帧，行一直留在已连接客户端的 store
- *      里。此时若把 id 摘出归档集，archived-sessions-changed 广播会把这条
- *      残留行重新显示回侧栏（"删除后又回到工作区"）；live 会话同理（宿主
- *      session.list 无条件从内存吐活会话，DSH 也没有公开的他人 agent 卸载
- *      API——dispose 闭包私有于 agent-loop 工厂）。归档集只是隐藏标记：
- *      没有行的 ghost id 在官方 UI 里不渲染任何东西，保留代价为零。
- *      ghost 的最终清理由「宿主重启时的 reconcile」完成（见 apply 尾部）：
- *      重启后所有客户端都用全新基线重建 store，已删会话的行不复存在，此时
- *      摘除归档 id 不可能复活任何东西。操作方客户端删除后还会主动调
- *      sessions.refresh() 剪掉自己 store 里的残留行（见 client 半）。
- *      live 会话后续的 flush 会因父目录已移走而 ENOENT 失败（append 用
- *      open("a") 但目录不存在），不会在磁盘上重建会话。
- *   6. 级联（issue #5）：删除任一会话时，以持久化 header 的 parentSession
- *      为链（核心 SessionHeader 契约字段，创建时校验、随会话落盘）BFS 收集
- *      全部后代子代理会话，逐个走同一条流水线移入回收站（meta.json 记
- *      cascadeOf=<根 id>，审计行同）；运行中的后代跳过并在响应里上报。
- *      restore 对称：还原某会话时，回收站里 cascadeOf 指向它的条目一并
- *      还原。历史孤儿（父已不在磁盘、子仍在）由 /list 的 orphan 标记暴露，
- *      供用户过滤后手动清理——启动时绝不自动删数据。
+ * 刪除流水線（順序不可換；根工作階段與連帶子工作階段共用，見 trashOne）：
+ *   1. 執行保護：agents.get(id) 存在且 status !== 'idle' → 拒絕（根工作階段）/
+ *      跳過並回報（連帶子工作階段，見 deleteSession 的 cascade.skippedRunning）
+ *   2. workspaceRegistry.archiveSession(id) —— 必須在檔案移動之前呼叫：
+ *      官方實現要求工作階段「live 或仍在持久化清單中」，歸檔後宿主會向使用者端
+ *      廣播 host/archived-sessions-changed，側邊欄即時隱藏；
+ *   3. sessionPersistence.locate(header) 定位真實磁碟目錄（不硬編碼路徑）；
+ *   4. rename 移入 <DSH_HOME>/trash/sessions/<時間戳>-<轉義id>/data/（資源回收筒；
+ *      id 經 encodeEntrySegment 轉義成檔案系統安全片段，見 ID_RE 註釋 / issue #3）；
+ *   5. 歸檔 id 保留（keptHidden），執行期間永不摘除：
+ *      使用者端側邊欄的行來自記憶體 list store——只有 host/session-removed 幀
+ *      （僅 live 工作階段 dispose 時宿主才發）或全新的 session.list 基線才能把
+ *      行移除；冷工作階段被刪後宿主不發任何幀，行一直留在已連線使用者端的 store
+ *      裡。此時若把 id 摘出歸檔集，archived-sessions-changed 廣播會把這條
+ *      殘留行重新顯示回側邊欄（"刪除後又回到工作區"）；live 工作階段同理（宿主
+ *      session.list 無條件從記憶體吐活工作階段，DSH 也沒有公開的他人 agent 解除安裝
+ *      API——dispose 閉包私有於 agent-loop 工廠）。歸檔集只是隱藏標記：
+ *      沒有行的 ghost id 在官方 UI 裡不渲染任何東西，保留代價為零。
+ *      ghost 的最終清理由「宿主重啟時的 reconcile」完成（見 apply 尾部）：
+ *      重啟後所有使用者端都用全新基線重建 store，已刪工作階段的行不復存在，此時
+ *      摘除歸檔 id 不可能復活任何東西。操作方使用者端刪除後還會主動調
+ *      sessions.refresh() 剪掉自己 store 裡的殘留行（見 client 半）。
+ *      live 工作階段後續的 flush 會因父目錄已移走而 ENOENT 失敗（append 用
+ *      open("a") 但目錄不存在），不會在磁碟上重建工作階段。
+ *   6. 連帶（issue #5）：刪除任一工作階段時，以持久化 header 的 parentSession
+ *      為鏈（核心 SessionHeader 契約欄位，建立時驗證、隨工作階段寫入磁碟）BFS 收集
+ *      全部後代子代理工作階段，逐個走同一條流水線移入資源回收筒（meta.json 記
+ *      cascadeOf=<根 id>，審計行同）；執行中的後代跳過並在響應裡回報。
+ *      restore 對稱：還原某工作階段時，資源回收筒裡 cascadeOf 指向它的項目一併
+ *      還原。歷史孤兒（父已不在磁碟、子仍在）由 /list 的 orphan 標記暴露，
+ *      供使用者篩選後手動清理——啟動時絕不自動刪資料。
  *
- * 审计：<DSH_HOME>/trash/sessions/audit.log（JSONL 追加）。
+ * 審計：<DSH_HOME>/trash/sessions/audit.log（JSONL 追加）。
  *
- * 已知边界（有意为之，见 README）：
- *   - 取消归档没有公开 API，走 registry 内部状态机（enqueueOperation /
- *     requireState / setState，与 archiveSession 同源）。setState 落盘触发
- *     domain/changed(workspace)，宿主 apiproxy 检测到归档集变化后自动广播
- *     host/archived-sessions-changed，侧栏即时恢复——与归档传播完全对称。
- *     能力探测失败（未来版本内部变更）时：/unarchive 回退 501 UNSUPPORTED；
- *     重启 reconcile 同样静默跳过（旧版无法改 archivedSessionIds，ghost
- *     只能由 tools/unhide.mjs 离线清理）。
- *   - 投影缓存 session_projcache.json 中可能残留死条目（无害，重启自愈）。
- *   - 搜索索引（sqlite）按磁盘清单 reconcile，文件消失后自动清行。
+ * 已知邊界（有意為之，見 README）：
+ *   - 解除歸檔沒有公開 API，走 registry 內部狀態機（enqueueOperation /
+ *     requireState / setState，與 archiveSession 同源）。setState 寫入磁碟觸發
+ *     domain/changed(workspace)，宿主 apiproxy 檢測到歸檔集變化後自動廣播
+ *     host/archived-sessions-changed，側邊欄即時恢復——與歸檔傳播完全對稱。
+ *     能力探測失敗（未來版本內部變更）時：/unarchive 回退 501 UNSUPPORTED；
+ *     重啟 reconcile 同樣靜默跳過（舊版無法改 archivedSessionIds，ghost
+ *     只能由 tools/unhide.mjs 離線清理）。
+ *   - 投影快取 session_projcache.json 中可能殘留死項目（無害，重啟自動修復）。
+ *   - 搜尋索引（sqlite）按磁碟清單 reconcile，檔案消失後自動清行。
  */
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -67,37 +67,37 @@ export const name = 'session-delete'
 export const inject = ['webServer', 'sessionPersistence', 'workspaceRegistry', 'agents']
 
 const PREFIX = '/api/session-delete'
-/** 自定义头防跨站 POST（见文件头注释）。 */
+/** 自訂標頭防跨站 POST（見檔案頭註釋）。 */
 const PLUGIN_HEADER = 'x-dsh-plugin'
 /**
- * 会话 id 白名单（宽进严出：仍要求存在于磁盘清单，见 inventory()）。
+ * 工作階段 id 白名單（寬進嚴出：仍要求存在於磁碟清單，見 inventory()）。
  *
- * DSH 核心契约：SessionId 是 unvalidated branded string——dsh-session-persistence-jsonl
- * 明言「it MUST be encoded before use in a path」，即 id 的字符集没有任何保证，
- * 落盘转义是使用方（本插件）的义务，而不是对 id 的格式要求。因此本白名单只承担
- * 防注入职责（拒绝 `/`、`\`、空白、控制字符等），不假设 id 是文件系统安全的；
- * id 落盘（回收站条目名）前一律经 encodeEntrySegment 转义（issue #3）。
+ * DSH 核心契約：SessionId 是 unvalidated branded string——dsh-session-persistence-jsonl
+ * 明言「it MUST be encoded before use in a path」，即 id 的字元集沒有任何保證，
+ * 寫入磁碟轉義是使用方（本外掛）的義務，而不是對 id 的格式要求。因此本白名單隻承擔
+ * 防注入職責（拒絕 `/`、`\`、空白、控制字元等），不假設 id 是檔案系統安全的；
+ * id 寫入磁碟（資源回收筒項目名）前一律經 encodeEntrySegment 轉義（issue #3）。
  *
- * 已知四类 id 形态：
- *   - session-<uuid>                       主会话（dsh-headless / dsh-session 生成）
- *   - <uuid>                               可延续子代理（dsh-subagent startContinuable）
- *   - <id>-session-<uuid>                  配置子代理（dsh-agent-loop 生成）
+ * 已知四類 id 形態：
+ *   - session-<uuid>                       主工作階段（dsh-headless / dsh-session 生成）
+ *   - <uuid>                               可延續子代理（dsh-subagent startContinuable）
+ *   - <id>-session-<uuid>                  設定子代理（dsh-agent-loop 生成）
  *   - im:<渠道>:dm:<seq>:<uid>@<host>      IM 渠道（dsh-im-connect 生成，含
- *                                          `:`/`@`/`_`/`.`；`:` 是 Windows 保留字符，
- *                                          直接拼目录名会 ENOENT——绝不能进条目名）
+ *                                          `:`/`@`/`_`/`.`；`:` 是 Windows 保留字元，
+ *                                          直接拼目錄名會 ENOENT——絕不能進項目名）
  */
 const ID_RE = /^[A-Za-z0-9._:@~-]{8,200}$/
 /**
- * 回收站条目名白名单（<UTC 紧凑时间戳>-<encodeEntrySegment(id)>，无路径分隔符）。
- * 字符集必须严格等于 encodeEntrySegment 的输出字符集：含 `~`（转义前缀），
- * 绝不能含 `:` / `@`——条目名会真实落成目录名，而 `:` 在 Windows 上非法
- * （issue #3 第二层）。只加一半会出现「删得掉、但还原/彻底删除失败」的新坑。
- * 上限 240 保证最坏情况（15 位时间戳 + '-' + 转义膨胀）仍在 Linux/Windows
- * 单文件名 255 上限内；deleteSession 在动手前硬校验条目名落在本正则内，
- * 维持不变式：凡删除成功创建的条目必然能 restore / purge（不自造死条目）。
+ * 資源回收筒項目名白名單（<UTC 緊湊時間戳>-<encodeEntrySegment(id)>，無路徑分隔符）。
+ * 字元集必須嚴格等於 encodeEntrySegment 的輸出字元集：含 `~`（轉義字首），
+ * 絕不能含 `:` / `@`——項目名會真實落成目錄名，而 `:` 在 Windows 上非法
+ * （issue #3 第二層）。只加一半會出現「刪得掉、但還原/永久刪除失敗」的新坑。
+ * 上限 240 保證最壞情況（15 位時間戳 + '-' + 轉義膨脹）仍在 Linux/Windows
+ * 單檔案名 255 上限內；deleteSession 在動手前硬驗證項目名落在本正則內，
+ * 維持不變式：凡刪除成功建立的項目必然能 restore / purge（不自造死項目）。
  */
 const ENTRY_RE = /^[A-Za-z0-9._~-]{1,240}$/
-/** 回收站根内的保留文件名（审计日志），不可作为条目操作。 */
+/** 資源回收筒根內的保留檔案名（審計日誌），不可作為項目操作。 */
 const AUDIT_LOG = 'audit.log'
 
 // ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ function httpError(statusCode, code, message) {
   return Object.assign(new Error(message), { statusCode, code })
 }
 
-/** 递归求目录字节占用；不可读条目按 0 计，不抛错。 */
+/** 遞迴求目錄位元組佔用；不可讀項目按 0 計，不拋錯。 */
 async function dirSize(path) {
   let total = 0
   let entries
@@ -124,7 +124,7 @@ async function dirSize(path) {
       try {
         total += (await stat(child)).size
       } catch {
-        /* 并发消失的文件忽略 */
+        /* 併發消失的檔案忽略 */
       }
     }
   }
@@ -139,22 +139,22 @@ async function dirMtime(path) {
   }
 }
 
-/** 回收站条目名：<UTC 紧凑时间戳>-<会话 id>。 */
+/** 資源回收筒項目名：<UTC 緊湊時間戳>-<工作階段 id>。 */
 function entryStamp() {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
 }
 
-/** encodeEntrySegment 的原样保留字符集（与核心 encodeSegment 一致，不含 `~`）。 */
+/** encodeEntrySegment 的原樣保留字元集（與核心 encodeSegment 一致，不含 `~`）。 */
 const SAFE_SEG_CH = /^[A-Za-z0-9._-]$/
 /**
- * 会话 id → 可安全用作单个目录名的片段（`~XXXX` 转义）。
+ * 工作階段 id → 可安全用作單個目錄名的片段（`~XXXX` 轉義）。
  *
- * 与 DSH 核心 dsh-session-persistence-jsonl 的 encodeSegment 保持同一策略与
- * 同一输出（逐字符对齐，含 `.`/`..` 整体转义与 `~` 自身转义）：SessionId 是
- * unvalidated branded string，落盘前必须转义（issue #3）。安全字符原样保留，
- * 其余字符（`:`、`@`、`/`、`\`、空白、`~`……）转为 `~` + 大写十六进制 4 位。
- * 仅用于条目命名：restore / purge 的会话 id 一律取自条目内 meta.json，
- * 绝不从条目名反解（转义单射但双向兼容由 meta.json 保证，勿改成反解）。
+ * 與 DSH 核心 dsh-session-persistence-jsonl 的 encodeSegment 保持同一策略與
+ * 同一輸出（逐字元對齊，含 `.`/`..` 整體轉義與 `~` 自身轉義）：SessionId 是
+ * unvalidated branded string，寫入磁碟前必須轉義（issue #3）。安全字元原樣保留，
+ * 其餘字元（`:`、`@`、`/`、`\`、空白、`~`……）轉為 `~` + 大寫十六進位制 4 位。
+ * 僅用於項目命名：restore / purge 的工作階段 id 一律取自項目內 meta.json，
+ * 絕不從項目名反解（轉義單射但雙向相容由 meta.json 保證，勿改成反解）。
  */
 function encodeEntrySegment(raw) {
   if (raw.length === 0) throw new Error('cannot encode an empty path segment')
@@ -171,22 +171,22 @@ function encodeEntrySegment(raw) {
 }
 
 // ---------------------------------------------------------------------------
-// 插件本体
+// 外掛本體
 // ---------------------------------------------------------------------------
 
 export function apply(ctx) {
-  /** 缓存的 DSH home（trash 根的父目录）。 */
+  /** 快取的 DSH home（trash 根的父目錄）。 */
   let cachedHome = null
 
   /**
-   * 兼容两代 persistence.list() 的返回形状：
-   *   - 旧版（≤0.1.1-rc.x）：直接返回 header 数组；
-   *   - 0.1.5+：返回 { header, revision, sizeBytes } 快照数组。
-   * 统一解包成 header 数组。不解包的话 wrapper 会被当 header 用：
-   * h.id / h.cwd 全为 undefined，locate(wrapper) 深入到
-   * encodeSegment(undefined) 后抛 "reading 'length'"（v0.4.0 在
-   * DSH 0.1.5-alpha 上 /list、/trash 全挂的根因）。
-   * header 自身 schema 无 header 字段，`in` 判别不会误伤。
+   * 相容兩代 persistence.list() 的返回形狀：
+   *   - 舊版（≤0.1.1-rc.x）：直接返回 header 陣列；
+   *   - 0.1.5+：返回 { header, revision, sizeBytes } 快照陣列。
+   * 統一解包成 header 陣列。不解包的話 wrapper 會被當 header 用：
+   * h.id / h.cwd 全為 undefined，locate(wrapper) 深入到
+   * encodeSegment(undefined) 後拋 "reading 'length'"（v0.4.0 在
+   * DSH 0.1.5-alpha 上 /list、/trash 全掛的根因）。
+   * header 自身 schema 無 header 欄位，`in` 判別不會誤傷。
    */
   async function listHeaders() {
     const result = await ctx.sessionPersistence.list()
@@ -195,9 +195,9 @@ export function apply(ctx) {
   }
 
   /**
-   * DSH home 推导：优先从任一现存会话的 locate() 路径反推
+   * DSH home 推導：優先從任一現存工作階段的 locate() 路徑反推
    * （<home>/sessions/<projectKey>/<session-id>/session.jsonl.zstd），
-   * 无会话时退回 DSH_HOME / ~/.dsh。
+   * 無工作階段時退回 DSH_HOME / ~/.dsh。
    */
   async function dshHome() {
     if (cachedHome) return cachedHome
@@ -225,11 +225,11 @@ export function apply(ctx) {
       await mkdir(root, { recursive: true })
       await appendFile(join(root, AUDIT_LOG), line + '\n')
     } catch {
-      /* 审计失败不阻断主流程 */
+      /* 審計失敗不阻斷主流程 */
     }
   }
 
-  /** 磁盘会话清单：id → header。 */
+  /** 磁碟工作階段清單：id → header。 */
   async function inventory() {
     const headers = await listHeaders()
     const byId = new Map(headers.map((h) => [h.id, h]))
@@ -237,12 +237,12 @@ export function apply(ctx) {
   }
 
   /**
-   * parentSession 链索引（issue #5 级联删除的数据源）。
+   * parentSession 鏈索引（issue #5 連帶刪除的資料源）。
    *
-   * 核心 SessionHeader 契约：parentSession 是创建时校验、随会话头持久化的
-   * SessionId（见 dsh-agent CreateAgentOptions.meta / dsh-session 头部校验），
-   * 因此「header.parentSession === 某会话 id」是磁盘上可依赖的父子链，无需
-   * 解压 transcript 找 subagent/catalog 事件。自指 / 缺失字段忽略。
+   * 核心 SessionHeader 契約：parentSession 是建立時驗證、隨工作階段頭持久化的
+   * SessionId（見 dsh-agent CreateAgentOptions.meta / dsh-session 頭部驗證），
+   * 因此「header.parentSession === 某工作階段 id」是磁碟上可依賴的父子鏈，無需
+   * 解壓 transcript 找 subagent/catalog 事件。自指 / 缺失欄位忽略。
    */
   function childrenIndex(byId) {
     const childrenOf = new Map()
@@ -255,7 +255,7 @@ export function apply(ctx) {
     return childrenOf
   }
 
-  /** BFS 收集 rootId 的全部后代 header（传递闭包，环状脏数据由 seen 挡住）。 */
+  /** BFS 收集 rootId 的全部後代 header（傳遞閉包，環狀髒資料由 seen 擋住）。 */
   function descendantsFrom(childrenOf, rootId) {
     const out = []
     const seen = new Set([rootId])
@@ -271,17 +271,17 @@ export function apply(ctx) {
   }
 
   /**
-   * 血缘视图（list/preview/流式清单共用）：
-   *   counts   id → 后代数（含传递；自底向顶记忆化，环状脏数据回边按 0 计）
-   *   orphanIds 父会话已不在磁盘清单的会话（历史级联缺失留下的孤儿，issue #5；
-   *            只标记供 UI 过滤清理，绝不在启动时自动删除）
+   * 血緣檢視（list/preview/串流清單共用）：
+   *   counts   id → 後代數（含傳遞；自底向頂記憶化，環狀髒資料回邊按 0 計）
+   *   orphanIds 父工作階段已不在磁碟清單的工作階段（歷史連帶缺失留下的孤兒，issue #5；
+   *            只標記供 UI 篩選清理，絕不在啟動時自動刪除）
    */
   function lineageOf(byId) {
     const childrenOf = childrenIndex(byId)
     const counts = new Map()
     const countOf = (id) => {
       if (counts.has(id)) return counts.get(id)
-      // 先占位 0：环上回边读到 0，防无限递归（真实数据 delegationDepth 有界）
+      // 先佔位 0：環上回邊讀到 0，防無限遞迴（真實資料 delegationDepth 有界）
       counts.set(id, 0)
       let n = 0
       for (const h of childrenOf.get(id) ?? []) n += 1 + countOf(h.id)
@@ -312,16 +312,16 @@ export function apply(ctx) {
   }
 
   /**
-   * 在线取消归档（archiveSession 的对称反操作）。
+   * 線上解除歸檔（archiveSession 的對稱反操作）。
    *
-   * registry 没有公开的 unarchive API，但其内部状态机与归档同源：
-   * enqueueOperation（串行队列）→ requireState → setState（写 global 存储）。
-   * setState 落盘触发 domain/changed(workspace)，apiproxy 检测到
-   * archivedSessionIds 变化后向所有客户端广播 host/archived-sessions-changed，
-   * 侧栏原分组即时恢复显示——无需自建任何通知管道。
+   * registry 沒有公開的 unarchive API，但其內部狀態機與歸檔同源：
+   * enqueueOperation（序列佇列）→ requireState → setState（寫 global 儲存）。
+   * setState 寫入磁碟觸發 domain/changed(workspace)，apiproxy 檢測到
+   * archivedSessionIds 變化後向所有使用者端廣播 host/archived-sessions-changed，
+   * 側邊欄原分組即時恢復顯示——無需自建任何通知管道。
    *
-   * 这些是内部方法而非公开契约：能力探测失败（未来版本改名/收窄）时抛
-   * 501 UNSUPPORTED，由客户端回退到「停止 DSH 后运行 tools/unhide.mjs」。
+   * 這些是內部方法而非公開契約：能力探測失敗（未來版本改名/收窄）時拋
+   * 501 UNSUPPORTED，由使用者端回退到「停止 DSH 後執行 tools/unhide.mjs」。
    */
   function registryCanUnarchive() {
     const registry = ctx.workspaceRegistry
@@ -336,15 +336,15 @@ export function apply(ctx) {
   async function unarchiveSession(id) {
     const registry = ctx.workspaceRegistry
     if (!registryCanUnarchive()) {
-      throw httpError(501, 'UNSUPPORTED', '当前 DSH 的 workspaceRegistry 不支持在线取消归档；请停止 DSH 后运行 tools/unhide.mjs')
+      throw httpError(501, 'UNSUPPORTED', '目前 DSH 的 workspaceRegistry 不支援線上解除歸檔；請停止 DSH 後執行 tools/unhide.mjs')
     }
     const wasArchived = archivedSet().has(id)
     if (typeof registry.unarchiveSession === 'function') {
-      // 新版 DSH：走公开的 unarchiveSession，内部自带串行队列 + 落盘 + 广播，
-      // 与归档完全对称。
+      // 新版 DSH：走公開的 unarchiveSession，內部自帶序列佇列 + 寫入磁碟 + 廣播，
+      // 與歸檔完全對稱。
       await registry.unarchiveSession(id)
     } else {
-      // 旧版 DSH 回退：手动走内部状态机（与 archiveSession 同源），保持原兼容性。
+      // 舊版 DSH 回退：手動走內部狀態機（與 archiveSession 同源），保持原相容性。
       await registry.enqueueOperation(async () => {
         const state = registry.requireState()
         if (!Array.isArray(state.archivedSessionIds) || !state.archivedSessionIds.includes(id)) return false
@@ -359,12 +359,12 @@ export function apply(ctx) {
   }
 
   /**
-   * 删除/清空后的归档 ghost 清理（best-effort）。
+   * 刪除/清空後的歸檔 ghost 清理（best-effort）。
    *
-   * delete 会先 archiveSession 再移盘：id 因此留在 workspace.json 的
-   * global.archivedSessionIds 里。磁盘会话已不存在时，官方归档计数仍会虚高。
-   * 这里在文件操作成功后批量摘掉这些 id；旧版无内部状态机时静默跳过，
-   * 清理失败也不回滚已完成的删除/清空。
+   * delete 會先 archiveSession 再移盤：id 因此留在 workspace.json 的
+   * global.archivedSessionIds 裡。磁碟工作階段已不存在時，官方歸檔計數仍會虛高。
+   * 這裡在檔案操作成功後批次摘掉這些 id；舊版無內部狀態機時靜默跳過，
+   * 清理失敗也不回復已完成的刪除/清空。
    */
   async function forgetArchivedSessions(ids) {
     const wanted = [...new Set((ids ?? []).filter((id) => typeof id === 'string' && id))]
@@ -390,13 +390,13 @@ export function apply(ctx) {
   }
 
   /**
-   * 清掉「归档集里有、磁盘清单里没有」的历史 ghost。
-   * 只在宿主重启（插件重新挂载）时调用：此刻所有客户端都会用全新基线重建
-   * list store，已删会话的行不复存在，摘除归档 id 不会复活任何东西。
-   * 运行期间绝不调用——长连客户端的 store 可能还持有已删会话的残留行，
-   * 摘除归档会把它们显示回侧栏。
-   * live 会话除外（boot 时配置启动的 agent 已 resume，但它们都在盘上，
-   * 不会命中 ghost 条件；保留检查作纵深防御）。
+   * 清掉「歸檔集裡有、磁碟清單裡沒有」的歷史 ghost。
+   * 只在宿主重啟（外掛重新掛載）時呼叫：此刻所有使用者端都會用全新基線重建
+   * list store，已刪工作階段的行不復存在，摘除歸檔 id 不會復活任何東西。
+   * 執行期間絕不呼叫——長連使用者端的 store 可能還持有已刪工作階段的殘留行，
+   * 摘除歸檔會把它們顯示回側邊欄。
+   * live 工作階段除外（boot 時設定啟動的 agent 已 resume，但它們都在盤上，
+   * 不會命中 ghost 條件；保留檢查作縱深防禦）。
    */
   async function reconcileArchivedGhosts() {
     if (!registryCanUnarchive()) return 0
@@ -410,7 +410,7 @@ export function apply(ctx) {
     return forgotten
   }
 
-  /** 标题批量折叠（sessionQuery 可选；失败逐项回退）。 */
+  /** 標題批次摺疊（sessionQuery 可選；失敗逐項回退）。 */
   async function titlesFor(ids) {
     const query = ctx.get('sessionQuery')
     if (query === undefined || ids.length === 0) return new Map()
@@ -419,9 +419,9 @@ export function apply(ctx) {
       const map = new Map()
       for (const r of results) {
         if (r?.status !== 'fulfilled' || r.value?.title === undefined) continue
-        // readTitleSnapshots 的 title 是 SessionTitleSnapshot 对象（含 messageSeqs/
-        // source/eventSeq/updatedAt），不是字符串——必须解包出 .title 文本，
-        // 否则对象流到客户端会被当 React 子节点渲染（Minified error #31）。
+        // readTitleSnapshots 的 title 是 SessionTitleSnapshot 物件（含 messageSeqs/
+        // source/eventSeq/updatedAt），不是字串——必須解包出 .title 文字，
+        // 否則物件流到使用者端會被當 React 子節點渲染（Minified error #31）。
         const snap = r.value.title
         const text = typeof snap === 'string' ? snap : typeof snap?.title === 'string' ? snap.title : null
         if (text !== null) map.set(r.value.session.id, text)
@@ -433,22 +433,22 @@ export function apply(ctx) {
   }
 
   /**
-   * 零 I/O 标题：sessionProjectionCache 的 title 投影行——与侧栏 session.list
-   * 同源（打开页面即预热），冷会话首次加载不再逐个 zstd 解压整个日志
-   * （readTitleSnapshots 的 readColdSessionLog 路径；几百个会话时秒级）。
-   * 缓存行可能略旧但绝不会串会话（identity 以 createdAt/cwd/inheritedEventCount
-   * 见证，不匹配即拒）；seeded 会话按官方 apiproxy 同款规则走 predecessor 探测。
-   * miss / 服务缺失 / 旧版 API 不符时返回 undefined，由调用方回退解压路径。
-   * 仅用于冷会话：live 会话的标题在内存里本就新鲜且免费（readTitleSnapshots
-   * 对 live 走 sourceLive，无解压），避免吃到落后的检查点。
+   * 零 I/O 標題：sessionProjectionCache 的 title 投影行——與側邊欄 session.list
+   * 同源（開啟頁面即預熱），冷工作階段首次載入不再逐個 zstd 解壓整個日誌
+   * （readTitleSnapshots 的 readColdSessionLog 路徑；幾百個工作階段時秒級）。
+   * 快取行可能略舊但絕不會串工作階段（identity 以 createdAt/cwd/inheritedEventCount
+   * 見證，不匹配即拒）；seeded 工作階段按官方 apiproxy 同款規則走 predecessor 探測。
+   * miss / 服務缺失 / 舊版 API 不符時返回 undefined，由呼叫方回退解壓路徑。
+   * 僅用於冷工作階段：live 工作階段的標題在記憶體裡本就新鮮且免費（readTitleSnapshots
+   * 對 live 走 sourceLive，無解壓），避免吃到落後的檢查點。
    */
   function cachedTitleFor(header) {
     const cache = ctx.get('sessionProjectionCache')
     if (cache === undefined || typeof cache?.cachedSnapshot !== 'function') return { title: undefined, via: 'no-service' }
-    // 旧格式（v0）会话的持久化 header 不带 isSeeded 字段（undefined），而投影
-    // 缓存的 identity 匹配只对存储侧做 `?? false` 默认——期望侧是 undefined 时
-    // lifecycle 永远不等，snapshot/predecessor 双双落空（实测 predecessor 0 命中，
-    // 每次重启首次加载退回全量解压）。这里把 identity 输入归一为 false。
+    // 舊格式（v0）工作階段的持久化 header 不帶 isSeeded 欄位（undefined），而投影
+    // 快取的 identity 匹配只對儲存側做 `?? false` 預設——期望側是 undefined 時
+    // lifecycle 永遠不等，snapshot/predecessor 雙雙落空（實測 predecessor 0 命中，
+    // 每次重啟首次載入退回全量解壓）。這裡把 identity 輸入歸一為 false。
     const meta = header.isSeeded === undefined ? { ...header, isSeeded: false } : header
     try {
       const block = meta.isSeeded
@@ -466,24 +466,24 @@ export function apply(ctx) {
   }
 
   /**
-   * 记录缓存：id → { key, title, sizeBytes, mtimeMs }。
-   * key = 日志文件 `mtime:size`——标题折叠需要 zstd 解压整个日志（44 个会话
-   * 约 0.7s），但内容只有追加一种变化方式，文件 mtime+size 不变即可复用。
-   * live 会话不缓存（内存态可能领先于磁盘）。
+   * 記錄快取：id → { key, title, sizeBytes, mtimeMs }。
+   * key = 日誌檔案 `mtime:size`——標題摺疊需要 zstd 解壓整個日誌（44 個工作階段
+   * 約 0.7s），但內容只有追加一種變化方式，檔案 mtime+size 不變即可沿用。
+   * live 工作階段不快取（記憶體態可能領先於磁碟）。
    */
   const recordCache = new Map()
 
   /**
-   * 阶段 1：逐会话预检（并行，纯 stat 无解压）。
-   * locate → stat 日志文件 → mtime 缓存命中判定。返回 prep 数组供后续阶段
-   * 与 buildRecord 复用（不重复 stat）。
+   * 階段 1：逐工作階段預檢（並行，純 stat 無解壓）。
+   * locate → stat 日誌檔案 → mtime 快取命中判定。返回 prep 陣列供後續階段
+   * 與 buildRecord 沿用（不重複 stat）。
    *
-   * locate() 返回的是「当前代」文件名（如 session.v3.jsonl.zstd）——这是
-   * 追加写入的目标路径。尚未迁移的旧格式会话磁盘上只有旧代文件
-   * （version 0 保留原名 session.jsonl.zstd），对它们 stat locate 路径必然
-   * ENOENT；若就此放弃，mtime 缓存永远无法为这些会话升温（每次全量重算，
-   * 旧格式存量越多越慢——v0.5.1 之前 8s 稳态的元凶之一）。这里在 ENOENT
-   * 时回退：readdir 会话目录，选版本号最高的那代日志文件作为缓存键源。
+   * locate() 返回的是「目前代」檔案名（如 session.v3.jsonl.zstd）——這是
+   * 追加寫入的目標路徑。尚未遷移的舊格式工作階段磁碟上只有舊代檔案
+   * （version 0 保留原名 session.jsonl.zstd），對它們 stat locate 路徑必然
+   * ENOENT；若就此放棄，mtime 快取永遠無法為這些工作階段升溫（每次全量重算，
+   * 舊格式存量越多越慢——v0.5.1 之前 8s 穩態的元兇之一）。這裡在 ENOENT
+   * 時回退：readdir 工作階段目錄，選版本號最高的那代日誌檔案作為快取鍵源。
    */
   const GEN_RE = /^session(?:\.v(\d+))?\.jsonl(?:\.zstd)?$/
   async function locateLogFile(dir, locatedPath) {
@@ -491,7 +491,7 @@ export function apply(ctx) {
       await stat(locatedPath)
       return locatedPath
     } catch {
-      /* 当前代文件不存在：扫描目录找实际存在的最高代 */
+      /* 目前代檔案不存在：掃描目錄找實際存在的最高代 */
     }
     try {
       const entries = await readdir(dir, { withFileTypes: true })
@@ -522,7 +522,7 @@ export function apply(ctx) {
           const location = ctx.sessionPersistence.locate(header)
           const dir = location && typeof location.path === 'string' ? dirname(location.path) : null
           let key = null
-          // 日志文件 mtime：会话「最近活动」的来源（见 buildRecord 注释）
+          // 日誌檔案 mtime：工作階段「最近活動」的來源（見 buildRecord 註釋）
           let logMtimeMs = null
           if (dir !== null) {
             const logFile = await locateLogFile(dir, location.path)
@@ -539,7 +539,7 @@ export function apply(ctx) {
           }
           const agent = agentState(id)
           const cached = recordCache.get(id)
-          // live 会话不缓存（内存态可能领先于磁盘）；日志 mtime+size 不变即可复用
+          // live 工作階段不快取（記憶體態可能領先於磁碟）；日誌 mtime+size 不變即可沿用
           const hit = !agent.live && key !== null && cached !== undefined && cached.key === key
           return { id, header, dir, key, logMtimeMs, agent, cached, hit }
         }),
@@ -548,24 +548,24 @@ export function apply(ctx) {
   }
 
   /**
-   * 阶段 2：标题批量解析（仅对阶段 1 的缓存未命中者）。
+   * 階段 2：標題批次解析（僅對階段 1 的快取未命中者）。
    *
-   * 关键性能约束：readTitleSnapshots 每次调用内部都会重扫整个持久化清单
-   * （listPersisted），逐会话单调用是准平方级——520 个会话实测 60s 都跑不完
-   * （v0.5.0 的教训）。miss 必须合并成一次批量调用，其内部自带
-   * persistedReadConcurrency 并发池解压。投影缓存命中（侧栏 session.list
-   * 同源，打开页面即预热）则完全绕开解压路径；recordCache 命中者标题随
-   * 缓存行返回，无需解析。live 会话不经投影缓存（内存标题更新鲜），归入
-   * miss 批——批量调用对 live 走 sourceLive 内存快照，无解压成本。
+   * 關鍵效能約束：readTitleSnapshots 每次呼叫內部都會重掃整個持久化清單
+   * （listPersisted），逐工作階段單呼叫是準平方級——520 個工作階段實測 60s 都跑不完
+   * （v0.5.0 的教訓）。miss 必須合併成一次批次呼叫，其內部自帶
+   * persistedReadConcurrency 併發池解壓。投影快取命中（側邊欄 session.list
+   * 同源，開啟頁面即預熱）則完全繞開解壓路徑；recordCache 命中者標題隨
+   * 快取行返回，無需解析。live 工作階段不經投影快取（記憶體標題更新鮮），歸入
+   * miss 批——批次呼叫對 live 走 sourceLive 記憶體快照，無解壓成本。
    *
-   * @returns {{titles: Map<string, string|null>, stats: object}} id → 标题文本 + 来源统计
+   * @returns {{titles: Map<string, string|null>, stats: object}} id → 標題文字 + 來源統計
    */
   async function resolveTitles(preps) {
     const titles = new Map()
     const misses = []
     const stats = { recordHits: 0, snapshot: 0, predecessor: 0, miss: 0, noService: 0, errors: {} }
-    // 根因验证字段：持久化 header 里 isSeeded 缺失（undefined）的会话数——
-    // 这正是投影缓存 identity 匹配对旧格式会话全部落空的前提（见 cachedTitleFor）。
+    // 根因驗證欄位：持久化 header 裡 isSeeded 缺失（undefined）的工作階段數——
+    // 這正是投影快取 identity 匹配對舊格式工作階段全部落空的前提（見 cachedTitleFor）。
     stats.headerNoIsSeeded = 0
     for (const p of preps) {
       if (p.header.isSeeded === undefined) stats.headerNoIsSeeded += 1
@@ -597,15 +597,15 @@ export function apply(ctx) {
   }
 
   /**
-   * 阶段 3：单个会话记录产出（list/preview/list-stream 共用）。
-   * prep（阶段 1）+ titles（阶段 2）已就绪，这里只补体积/mtime 并组装。
+   * 階段 3：單個工作階段記錄產出（list/preview/list-stream 共用）。
+   * prep（階段 1）+ titles（階段 2）已就緒，這裡只補體積/mtime 並組裝。
    *
-   * mtimeMs（「最近活动」）取日志文件的 mtime，不取目录 mtime：目录 mtime 只在
-   * 其中新建/删除文件时才变，而日志是原地追加、session.lock 是常驻的 flock
-   * 租约文件（释放时不删）——长期使用的会话其目录 mtime 会一直停在首次打开
-   * 时，按它排序和「30 天未动」过滤会把活跃会话当成陈旧会话（实测 7 个会话里
-   * 4 个的日志已比目录新）。日志的 stat 阶段 1 已做过（缓存键），这里零额外
-   * I/O；找不到日志文件时才回退目录 mtime。
+   * mtimeMs（「最近活動」）取日誌檔案的 mtime，不取目錄 mtime：目錄 mtime 只在
+   * 其中新增/刪除檔案時才變，而日誌是原地追加、session.lock 是常駐的 flock
+   * 租約檔案（釋放時不刪）——長期使用的工作階段其目錄 mtime 會一直停在首次開啟
+   * 時，按它排序和「30 天未動」篩選會把活躍工作階段當成陳舊工作階段（實測 7 個工作階段裡
+   * 4 個的日誌已比目錄新）。日誌的 stat 階段 1 已做過（快取鍵），這裡零額外
+   * I/O；找不到日誌檔案時才回退目錄 mtime。
    */
   async function buildRecord(p, archived, titles, lineage) {
     let title
@@ -630,9 +630,9 @@ export function apply(ctx) {
       origin: p.header.origin ?? null,
       delegationDepth: p.header.delegationDepth ?? 0,
       parentSession: p.header.parentSession ?? null,
-      // 后代子代理数（含传递）：UI 据此提示「删除将连带 N 个子代理会话」
+      // 後代子代理數（含傳遞）：UI 據此提示「刪除將連帶 N 個子代理工作階段」
       subagents: lineage?.counts.get(p.id) ?? 0,
-      // 父会话已不在磁盘：历史删除留下的孤儿（issue #5），UI 供过滤清理
+      // 父工作階段已不在磁碟：歷史刪除留下的孤兒（issue #5），UI 供篩選清理
       orphan: lineage?.orphanIds.has(p.id) ?? false,
       title,
       archived: archived.has(p.id),
@@ -644,8 +644,8 @@ export function apply(ctx) {
   }
 
   /**
-   * 并发池：limit 个 worker 抢占 prep 队列，每个记录算完立即回调 onRecord。
-   * 流式路由据此逐个推送；sessionRecords 据此收集后统一排序。
+   * 併發池：limit 個 worker 搶佔 prep 佇列，每個記錄算完立即回撥 onRecord。
+   * 串流路由據此逐個推送；sessionRecords 據此收集後統一排序。
    */
   async function eachRecord(preps, archived, titles, limit, onRecord, lineage) {
     let index = 0
@@ -659,7 +659,7 @@ export function apply(ctx) {
     await Promise.all(Array.from({ length: width }, () => worker()))
   }
 
-  /** 会话记录（list/preview 共用）：磁盘 + 归档 + agent 状态 + 占用，mtime 降序。 */
+  /** 工作階段記錄（list/preview 共用）：磁碟 + 歸檔 + agent 狀態 + 佔用，mtime 降序。 */
   async function sessionRecords(ids) {
     const { byId } = await inventory()
     const archived = archivedSet()
@@ -676,43 +676,43 @@ export function apply(ctx) {
   }
 
   // -------------------------------------------------------------------------
-  // 删除 / 还原 / 清空
+  // 刪除 / 還原 / 清空
   // -------------------------------------------------------------------------
 
   /**
-   * 单会话入回收站流水线（根会话与级联子会话共用；步骤与不变式见文件头）。
-   * cascadeOf：本次删除由哪个根会话触发（根自身为 null）——写入回收站
-   * meta.json 与审计行，restore 据此把同批入站的子会话一并带回去。
-   * title 由调用方预算好传入（级联时一次 titlesFor 批量覆盖全部后代，
-   * 避免逐个单调用的平方级陷阱，见 resolveTitles 注释）。
+   * 單工作階段入資源回收筒流水線（根工作階段與連帶子工作階段共用；步驟與不變式見檔案頭）。
+   * cascadeOf：本次刪除由哪個根工作階段觸發（根自身為 null）——寫入資源回收筒
+   * meta.json 與審計行，restore 據此把同批入站的子工作階段一併帶回去。
+   * title 由呼叫方預算好傳入（連帶時一次 titlesFor 批次覆蓋全部後代，
+   * 避免逐個單呼叫的平方級陷阱，見 resolveTitles 註釋）。
    */
   async function trashOne(id, header, { cascadeOf = null, title = null } = {}) {
-    // 条目名在动手之前算好并校验：id 经转义后若仍越界（极端长 id 转义膨胀），
-    // 直接拒绝删除——绝不制造「已归档但没删成」的中间态或不可还原的回收站条目。
+    // 項目名在動手之前算好並驗證：id 經轉義後若仍越界（極端長 id 轉義膨脹），
+    // 直接拒絕刪除——絕不製造「已歸檔但沒刪成」的中間態或不可還原的資源回收筒項目。
     const entry = `${entryStamp()}-${encodeEntrySegment(id)}`
     if (!ENTRY_RE.test(entry)) {
-      throw httpError(400, 'INVALID_ID', '会话 id 转义后条目名过长，无法安全移入回收站')
+      throw httpError(400, 'INVALID_ID', '工作階段 id 轉義後項目名過長，無法安全移入資源回收筒')
     }
 
-    // 归档必须在文件移动之前：官方 sessionKnown 检查 live 或仍在持久化清单。
-    // 已归档是幂等 no-op；调用方保证此刻会话一定 known（刚在清单里找到）。
+    // 歸檔必須在檔案移動之前：官方 sessionKnown 檢查 live 或仍在持久化清單。
+    // 已歸檔是冪等 no-op；呼叫方保證此刻工作階段一定 known（剛在清單裡找到）。
     try {
       await ctx.workspaceRegistry.archiveSession(id)
     } catch (error) {
-      throw httpError(500, 'ARCHIVE_FAILED', `归档失败：${error?.message ?? error}`)
+      throw httpError(500, 'ARCHIVE_FAILED', `歸檔失敗：${error?.message ?? error}`)
     }
 
     const location = ctx.sessionPersistence.locate(header)
     if (!location || typeof location.path !== 'string') {
-      throw httpError(500, 'UNSUPPORTED', '当前持久化后端无法定位会话目录')
+      throw httpError(500, 'UNSUPPORTED', '目前持久化後端無法定位工作階段目錄')
     }
     const dir = dirname(location.path)
     if ((await stat(dir).catch(() => undefined)) === undefined) {
-      // 目录已不存在（例如此前删了一半）：归档已完成，直接视为成功。
+      // 目錄已不存在（例如此前刪了一半）：歸檔已完成，直接視為成功。
       const keptHidden = archivedSet().has(id)
       await audit('delete', { id, note: 'dir-missing', keptHidden, ...(cascadeOf ? { cascadeOf } : {}) })
-      // 通知所有客户端从会话列表 store 里移除该行（typert emit 广播；
-      // mock/旧版 ctx 无 emit 时静默跳过）。
+      // 通知所有使用者端從工作階段清單 store 裡移除該行（typert emit 廣播；
+      // mock/舊版 ctx 無 emit 時靜默跳過）。
       ctx.emit?.('api-session/removed', id)
       return { id, ok: true, note: 'dir-missing', keptHidden }
     }
@@ -726,7 +726,7 @@ export function apply(ctx) {
       await rename(dir, dataDir)
     } catch (error) {
       await rm(entryDir, { recursive: true, force: true }).catch(() => {})
-      throw httpError(500, 'MOVE_FAILED', `移入回收站失败：${error?.message ?? error}`)
+      throw httpError(500, 'MOVE_FAILED', `移入資源回收筒失敗：${error?.message ?? error}`)
     }
     await writeFile(
       join(entryDir, 'meta.json'),
@@ -735,8 +735,8 @@ export function apply(ctx) {
           id,
           title,
           cwd: header.cwd ?? null,
-          // 血缘随会话入站（issue #5）：cascadeOf 标记本条目由哪次级联删除带入，
-          // restore 据此连带还原；parentSession/origin 供回收站 UI 标记子代理条目。
+          // 血緣隨工作階段入站（issue #5）：cascadeOf 標記本項目由哪次連帶刪除帶入，
+          // restore 據此連帶還原；parentSession/origin 供資源回收筒 UI 標記子代理項目。
           ...(cascadeOf ? { cascadeOf } : {}),
           ...(header.parentSession === undefined ? {} : { parentSession: header.parentSession }),
           ...(header.origin === undefined ? {} : { origin: header.origin }),
@@ -749,37 +749,37 @@ export function apply(ctx) {
         2,
       ),
     )
-    // 文件已离盘。归档 id 保留不摘（见文件头删除流水线第 5 步）：摘除会广播
-    // archived-sessions-changed，把已连接客户端 list store 里的残留行（冷会话）
-    // 或宿主内存里的活会话（live）重新显示回侧栏。ghost 待宿主重启时由
-    // reconcileArchivedGhosts 统一清理。
+    // 檔案已離盤。歸檔 id 保留不摘（見檔案頭刪除流水線第 5 步）：摘除會廣播
+    // archived-sessions-changed，把已連線使用者端 list store 裡的殘留行（冷工作階段）
+    // 或宿主記憶體裡的活工作階段（live）重新顯示回側邊欄。ghost 待宿主重啟時由
+    // reconcileArchivedGhosts 統一清理。
     const keptHidden = archivedSet().has(id)
     await audit('delete', { id, entry, keptHidden, ...(cascadeOf ? { cascadeOf } : {}) })
-    // 关键修复：显式广播 api-session/removed，让 typert 协议把「会话已删除」
-    // 推给所有客户端，客户端据此把残留行从 list store 里剪掉——没有这一步，
-    // 冷会话被删后宿主不发任何帧，行会一直留在侧栏（点开即 session/not-found）。
-    // mock/旧版 ctx 无 emit 时静默跳过（?. 防御）。
+    // 關鍵修復：顯式廣播 api-session/removed，讓 typert 協議把「工作階段已刪除」
+    // 推給所有使用者端，使用者端據此把殘留行從 list store 裡剪掉——沒有這一步，
+    // 冷工作階段被刪後宿主不發任何幀，行會一直留在側邊欄（點開即 session/not-found）。
+    // mock/舊版 ctx 無 emit 時靜默跳過（?. 防禦）。
     ctx.emit?.('api-session/removed', id)
     recordCache.delete(id)
     return { id, ok: true, entry, keptHidden }
   }
 
   /**
-   * 删除会话（issue #5 起默认级联）：除根会话本身外，以 parentSession 链
-   * BFS 收集全部后代子代理会话，逐个走同一条 trashOne 流水线移入回收站。
-   * 运行中的后代跳过（不阻塞整批）并在 cascade.skippedRunning 上报；单个
-   * 后代失败不回滚已完成的删除，记入 cascade.failed。根会话自身运行中仍是
-   * 硬拒绝（409），与单删语义一致。cascade: false 时退回旧行为（只删根）。
+   * 刪除工作階段（issue #5 起預設連帶）：除根工作階段本身外，以 parentSession 鏈
+   * BFS 收集全部後代子代理工作階段，逐個走同一條 trashOne 流水線移入資源回收筒。
+   * 執行中的後代跳過（不阻塞整批）並在 cascade.skippedRunning 回報；單個
+   * 後代失敗不回復已完成的刪除，記入 cascade.failed。根工作階段自身執行中仍是
+   * 硬拒絕（409），與單刪語義一致。cascade: false 時退回舊行為（只刪根）。
    */
   async function deleteSession(id, opts = {}) {
-    if (typeof id !== 'string' || !ID_RE.test(id)) throw httpError(400, 'INVALID_ID', '会话 id 非法')
+    if (typeof id !== 'string' || !ID_RE.test(id)) throw httpError(400, 'INVALID_ID', '工作階段 id 非法')
     const cascade = opts.cascade !== false
     const { byId } = await inventory()
     const header = byId.get(id)
-    if (header === undefined) throw httpError(404, 'NOT_FOUND', `会话 ${id} 不存在于磁盘记录（可能已删除）`)
+    if (header === undefined) throw httpError(404, 'NOT_FOUND', `工作階段 ${id} 不存在於磁碟記錄（可能已刪除）`)
 
     const agent = agentState(id)
-    if (agent.running) throw httpError(409, 'RUNNING', '会话正在运行（模型或子代理未结束），请稍后再试')
+    if (agent.running) throw httpError(409, 'RUNNING', '工作階段正在執行（模型或子代理未結束），請稍後再試')
 
     const descendants = cascade ? descendantsFrom(childrenIndex(byId), id) : []
     const skippedRunning = []
@@ -789,9 +789,9 @@ export function apply(ctx) {
       else doomed.push(h)
     }
 
-    // 标题一次批量预解析（根 + 全体后代）：recordCache 命中者免解析；miss
-    // 合并成单次 readTitleSnapshots——逐会话单调用会重扫整个持久化清单，
-    // 208 个子会话就是 208 次全表扫（0.5.0 已证实的平方级陷阱）。
+    // 標題一次批次預解析（根 + 全體後代）：recordCache 命中者免解析；miss
+    // 合併成單次 readTitleSnapshots——逐工作階段單呼叫會重掃整個持久化清單，
+    // 208 個子工作階段就是 208 次全表掃（0.5.0 已證實的平方級陷阱）。
     const titleById = new Map()
     const missIds = [id, ...doomed.map((h) => h.id)].filter((x) => typeof recordCache.get(x)?.title !== 'string')
     if (missIds.length > 0) {
@@ -815,7 +815,7 @@ export function apply(ctx) {
       }
     }
     if (deleted.length > 0 || skippedRunning.length > 0) {
-      // 级联汇总行（每个子会话仍有各自的 delete 审计行，带 cascadeOf 可查）
+      // 連帶彙總行（每個子工作階段仍有各自的 delete 審計行，帶 cascadeOf 可查）
       await audit('delete-cascade', { root: id, deleted: deleted.map((d) => d.id), skippedRunning })
     }
     return { ...result, cascade: { deleted, skippedRunning, failed } }
@@ -841,13 +841,13 @@ export function apply(ctx) {
       }
       items.push({
         entry: entry.name,
-        // 真实 id 以 meta.json 为准（原始未转义）；meta 缺失/损坏时的兜底展示
-        // 保留条目名里转义后的片段（~XXXX 原样），仅影响显示不影响寻址。
+        // 真實 id 以 meta.json 為準（原始未轉義）；meta 缺失/損壞時的保底展示
+        // 保留項目名裡轉義後的片段（~XXXX 原樣），僅影響顯示不影響定址。
         id: typeof meta?.id === 'string' ? meta.id : entry.name.replace(/^\d+-/, ''),
         title: typeof meta?.title === 'string' && meta.title ? meta.title : null,
         cwd: typeof meta?.cwd === 'string' ? meta.cwd : null,
-        // 血缘标记（issue #5）：cascadeOf = 随哪个主会话一并入站；origin 标记
-        // 子代理条目。旧条目无这些字段 → null，客户端不显示标记。
+        // 血緣標記（issue #5）：cascadeOf = 隨哪個主工作階段一併入站；origin 標記
+        // 子代理項目。舊項目無這些欄位 → null，使用者端不顯示標記。
         cascadeOf: typeof meta?.cascadeOf === 'string' ? meta.cascadeOf : null,
         origin: typeof meta?.origin === 'string' ? meta.origin : null,
         trashedAt: typeof meta?.trashedAt === 'string' ? meta.trashedAt : null,
@@ -859,9 +859,9 @@ export function apply(ctx) {
   }
 
   /**
-   * 校验并解析回收站条目路径（restore/purge 共用的唯一入口）。
-   * 除 ENTRY_RE 外还显式拒绝 `.`/`..`（该正则允许它们，join 后会逃出回收站）
-   * 和保留名 audit.log，并要求目标真实存在且是目录——防止把审计日志当条目删除。
+   * 驗證並解析資源回收筒項目路徑（restore/purge 共用的唯一入口）。
+   * 除 ENTRY_RE 外還顯式拒絕 `.`/`..`（該正則允許它們，join 後會逃出資源回收筒）
+   * 和保留名 audit.log，並要求目標真實存在且是目錄——防止把審計日誌當項目刪除。
    */
   async function resolveTrashEntryDir(entry) {
     if (
@@ -871,60 +871,60 @@ export function apply(ctx) {
       entry === '..' ||
       entry === AUDIT_LOG
     ) {
-      throw httpError(400, 'INVALID_ENTRY', '回收站条目名非法')
+      throw httpError(400, 'INVALID_ENTRY', '資源回收筒項目名非法')
     }
     const dir = join(await trashRoot(), entry)
     const st = await stat(dir).catch(() => undefined)
-    if (st === undefined) throw httpError(404, 'NOT_FOUND', '回收站条目不存在')
-    if (!st.isDirectory()) throw httpError(400, 'NOT_ENTRY', '回收站条目必须是目录')
+    if (st === undefined) throw httpError(404, 'NOT_FOUND', '資源回收筒項目不存在')
+    if (!st.isDirectory()) throw httpError(400, 'NOT_ENTRY', '資源回收筒項目必須是目錄')
     return dir
   }
 
-  /** 还原单个回收站条目：文件归位 + 自动解档 + api-session/added 广播。 */
+  /** 還原單個資源回收筒項目：檔案歸位 + 自動解檔 + api-session/added 廣播。 */
   async function restoreOne(entry) {
     const entryDir = await resolveTrashEntryDir(entry)
     const dataDir = join(entryDir, 'data')
     if ((await stat(dataDir).catch(() => undefined)) === undefined) {
-      throw httpError(404, 'NOT_FOUND', '回收站条目不存在')
+      throw httpError(404, 'NOT_FOUND', '資源回收筒項目不存在')
     }
     let meta
     try {
       meta = JSON.parse(await readFile(join(entryDir, 'meta.json'), 'utf8'))
     } catch {
-      throw httpError(500, 'NO_META', '回收站条目缺少 meta.json，无法还原')
+      throw httpError(500, 'NO_META', '資源回收筒項目缺少 meta.json，無法還原')
     }
-    // meta.json 是磁盘文件，可能被篡改；id 过白名单后再交给 locate（纵深防御）。
-    // 会话 id 一律取自 meta.json，绝不从条目名反解——条目名是 encodeEntrySegment
-    // 的转义产物（`~XXXX`），仅作寻址（issue #3 修复约定，勿改成反解条目名）。
+    // meta.json 是磁碟檔案，可能被篡改；id 過白名單後再交給 locate（縱深防禦）。
+    // 工作階段 id 一律取自 meta.json，絕不從項目名反解——項目名是 encodeEntrySegment
+    // 的轉義產物（`~XXXX`），僅作定址（issue #3 修復約定，勿改成反解項目名）。
     if (typeof meta?.id !== 'string' || !ID_RE.test(meta.id)) {
-      throw httpError(500, 'BAD_META', '回收站条目 meta.json 中的会话 id 非法')
+      throw httpError(500, 'BAD_META', '資源回收筒項目 meta.json 中的工作階段 id 非法')
     }
     const location = ctx.sessionPersistence.locate({ id: meta.id, cwd: typeof meta.cwd === 'string' ? meta.cwd : undefined })
     if (!location || typeof location.path !== 'string') {
-      throw httpError(500, 'UNSUPPORTED', '当前持久化后端无法定位还原目标')
+      throw httpError(500, 'UNSUPPORTED', '目前持久化後端無法定位還原目標')
     }
     const targetDir = dirname(location.path)
     if ((await stat(targetDir).catch(() => undefined)) !== undefined) {
-      throw httpError(409, 'EXISTS', '目标位置已存在同名会话目录，未还原')
+      throw httpError(409, 'EXISTS', '目標位置已存在同名工作階段目錄，未還原')
     }
     await mkdir(dirname(targetDir), { recursive: true })
     await rename(dataDir, targetDir)
     await rm(entryDir, { recursive: true, force: true }).catch(() => {})
-    // 文件已归位，紧接着在线解除归档：会话直接回到侧栏原分组，一步到位。
-    // 旧版 DSH（无内部状态机）保持旧行为：文件还原、归档态保留，由客户端
-    // 提示离线 unhide 步骤——文件操作永远不因解档失败而回滚。
+    // 檔案已歸位，緊接著線上解除歸檔：工作階段直接回到側邊欄原分組，一步到位。
+    // 舊版 DSH（無內部狀態機）保持舊行為：檔案還原、歸檔態保留，由使用者端
+    // 提示離線 unhide 步驟——檔案操作永遠不因解檔失敗而回復。
     let stillArchived = archivedSet().has(meta.id)
     if (stillArchived) {
       try {
         await unarchiveSession(meta.id)
       } catch {
-        /* UNSUPPORTED（旧版）或内部失败：归档态保留，走提示路径 */
+        /* UNSUPPORTED（舊版）或內部失敗：歸檔態保留，走提示路徑 */
       }
       stillArchived = archivedSet().has(meta.id)
     }
     await audit('restore', { id: meta.id, entry, unarchived: !stillArchived })
-    // 删除时已通过 api-session/removed 把该行从客户端 list store 剪掉，这里
-    // 用最小摘要补回（title 由投影缓存/后续 refreshProjections 补齐）。
+    // 刪除時已透過 api-session/removed 把該行從使用者端 list store 剪掉，這裡
+    // 用最小摘要補回（title 由投影快取/後續 refreshProjections 補齊）。
     try {
       const headers = await listHeaders()
       const header = headers.find((h) => h.id === meta.id)
@@ -942,17 +942,17 @@ export function apply(ctx) {
         })
       }
     } catch {
-      /* 客户端列表补回失败不影响还原结果 */
+      /* 使用者端清單補回失敗不影響還原結果 */
     }
     recordCache.delete(meta.id)
     return { id: meta.id, ok: true, stillArchived }
   }
 
   /**
-   * 还原回收站条目（issue #5 起支持级联）：先还原条目本身，再把回收站里
-   * cascadeOf 指向它的条目——随它一并删除的子代理会话——逐个带回来，
-   * 与级联删除完全对称：还原主会话即整批 undo。单个子条目失败不回滚其余
-   * （条目留在回收站可重试）。旧条目（无 cascadeOf 字段）行为不变。
+   * 還原資源回收筒項目（issue #5 起支援連帶）：先還原項目本身，再把資源回收筒裡
+   * cascadeOf 指向它的項目——隨它一併刪除的子代理工作階段——逐個帶回來，
+   * 與連帶刪除完全對稱：還原主工作階段即整批 undo。單個子項目失敗不回復其餘
+   * （項目留在資源回收筒可重試）。舊項目（無 cascadeOf 欄位）行為不變。
    */
   async function restoreSession(entry) {
     const result = await restoreOne(entry)
@@ -963,7 +963,7 @@ export function apply(ctx) {
         const r = await restoreOne(kid.entry)
         cascadeRestored.push(r.id)
       } catch {
-        /* 单条失败不回滚整批 */
+        /* 單條失敗不回復整批 */
       }
     }
     if (cascadeRestored.length > 0) {
@@ -977,9 +977,9 @@ export function apply(ctx) {
     if (all) {
       const items = await listTrash()
       for (const item of items) await rm(join(root, item.entry), { recursive: true, force: true })
-      // 归档 id 保留不摘（同 delete，见文件头第 5 步）：运行期间摘除会复活
-      // 客户端残留行 / 宿主活会话；ghost 由宿主重启时的 reconcile 统一清理。
-      // 审计带上全部被清条目的 id（issue #5 第 3 点：被删对象必须可追溯）。
+      // 歸檔 id 保留不摘（同 delete，見檔案頭第 5 步）：執行期間摘除會復活
+      // 使用者端殘留行 / 宿主活工作階段；ghost 由宿主重啟時的 reconcile 統一清理。
+      // 審計帶上全部被清項目的 id（issue #5 第 3 點：被刪物件必須可追溯）。
       await audit('purge-all', { count: items.length, ids: items.map((i) => i.id) })
       return { ok: true, count: items.length }
     }
@@ -989,10 +989,10 @@ export function apply(ctx) {
       const meta = JSON.parse(await readFile(join(entryDir, 'meta.json'), 'utf8'))
       if (typeof meta?.id === 'string' && ID_RE.test(meta.id)) metaId = meta.id
     } catch {
-      /* meta 缺失/损坏时仍允许清空目录 */
+      /* meta 缺失/損壞時仍允許清空目錄 */
     }
     await rm(entryDir, { recursive: true, force: true })
-    // 归档 id 保留不摘（同 delete / purge-all）
+    // 歸檔 id 保留不摘（同 delete / purge-all）
     await audit('purge', { entry, id: metaId })
     return { ok: true, count: 1 }
   }
@@ -1018,43 +1018,43 @@ export function apply(ctx) {
     try {
       data = JSON.parse(text)
     } catch {
-      throw httpError(400, 'INVALID_BODY', '请求体不是合法 JSON')
+      throw httpError(400, 'INVALID_BODY', '請求內容不是合法 JSON')
     }
     if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-      throw httpError(400, 'INVALID_BODY', '请求体必须是 JSON 对象')
+      throw httpError(400, 'INVALID_BODY', '請求內容必須是 JSON 物件')
     }
     return data
   }
 
   /**
-   * DSH 官方的请求准入（dsh-client-connection 的 requestRejection）：Host 必须是
-   * 回环名、监听器绑定的 IP 字面量或 trustedHosts 之一（DNS rebinding 防线——
-   * 自定义头挡得住跨站表单，挡不住 rebinding：攻击页面对自己域名发请求属于
-   * 同源，可带任意头），拒绝 sec-fetch-site: cross-site，带 Origin 时须与 Host
-   * 同授权，并要求通过 DSH 的浏览器认证。
+   * DSH 官方的請求放行（dsh-client-connection 的 requestRejection）：Host 必須是
+   * 迴環名、監聽器繫結的 IP 字面量或 trustedHosts 之一（DNS rebinding 防線——
+   * 自訂標頭擋得住跨站表單，擋不住 rebinding：攻擊頁面對自己網域發請求屬於
+   * 同源，可帶任意頭），拒絕 sec-fetch-site: cross-site，帶 Origin 時須與 Host
+   * 同授權，並要求透過 DSH 的瀏覽器認證。
    *
-   * 本服务的精确路由在 webServer 的匹配顺序里优先于官方 /api 前缀路由，不经过
-   * 官方桥接，所以这道围栏必须自己调用；它复用 DSH 自己的 trustedHosts 与绑定
-   * 地址，局域网 IP 访问与官方 /api 的放行规则完全一致。旧版 DSH 没有该服务时
-   * 返回 undefined 并告警一次，维持「仅自定义头」的旧行为；检查抛错或返回契约
-   * 之外的值时按拒绝处理——这是删除接口，宁可失败也不放行。
+   * 本服務的精確路由在 webServer 的匹配順序裡優先於官方 /api 字首路由，不經過
+   * 官方橋接，所以這道圍欄必須自己呼叫；它沿用 DSH 自己的 trustedHosts 與繫結
+   * 位址，區域網 IP 存取與官方 /api 的放行規則完全一致。舊版 DSH 沒有該服務時
+   * 返回 undefined 並告警一次，維持「僅自訂標頭」的舊行為；檢查拋錯或返回契約
+   * 之外的值時按拒絕處理——這是刪除介面，寧可失敗也不放行。
    *
-   * @returns {number|undefined} 拒绝状态码（401/403），undefined 表示放行
+   * @returns {number|undefined} 拒絕狀態碼（401/403），undefined 表示放行
    */
   let admissionFallbackWarned = false
 
-  /** 准入检查失败：细节只进宿主日志，客户端只拿到统一的 500。 */
+  /** 放行檢查失敗：細節只進宿主日誌，使用者端只拿到統一的 500。 */
   function admissionFailed(error) {
     try {
-      ctx.logger?.warn?.('[session-delete] 请求准入检查失败，已拒绝该请求', error)
+      ctx.logger?.warn?.('[session-delete] 請求放行檢查失敗，已拒絕該請求', error)
     } catch {
-      /* 日志失败不改变「拒绝」的结论 */
+      /* 日誌失敗不改變「拒絕」的結論 */
     }
-    return httpError(500, 'ADMISSION_FAILED', '请求来源校验失败，请查看宿主日志或重启 DSH 后重试')
+    return httpError(500, 'ADMISSION_FAILED', '請求來源驗證失敗，請檢視宿主日誌或重啟 DSH 後重試')
   }
 
   function requestRejection(req) {
-    // Context.get 对未提供的服务返回 undefined（不抛错）；真抛错属于异常，按拒绝处理
+    // Context.get 對未提供的服務返回 undefined（不拋錯）；真拋錯屬於異常，按拒絕處理
     let connection
     try {
       connection = ctx.get('connection')
@@ -1062,12 +1062,12 @@ export function apply(ctx) {
       throw admissionFailed(error)
     }
     if (typeof connection?.requestRejection !== 'function') {
-      // 旧版 DSH：没有官方准入服务，维持「仅自定义头」的旧行为；只提示一次，
-      // 免得每个请求都刷一条日志。日志自身的失败不能影响放行。
+      // 舊版 DSH：沒有官方放行服務，維持「僅自訂標頭」的舊行為；只提示一次，
+      // 免得每個請求都刷一條日誌。日誌自身的失敗不能影響放行。
       if (!admissionFallbackWarned) {
         admissionFallbackWarned = true
         try {
-          ctx.logger?.warn?.('[session-delete] 当前 DSH 未提供 connection.requestRejection，路由仅由自定义头保护')
+          ctx.logger?.warn?.('[session-delete] 目前 DSH 未提供 connection.requestRejection，路由僅由自訂標頭保護')
         } catch {
           /* ignore */
         }
@@ -1076,7 +1076,7 @@ export function apply(ctx) {
     }
     try {
       const rejection = connection.requestRejection(req)
-      // 契约（ConnectionRequestRejection）只有 401 | 403 | undefined，其余一律视为检查失败
+      // 契約（ConnectionRequestRejection）只有 401 | 403 | undefined，其餘一律視為檢查失敗
       if (rejection === undefined || rejection === 401 || rejection === 403) return rejection
       throw new Error(`requestRejection 返回了未知值：${String(rejection)}`)
     } catch (error) {
@@ -1093,12 +1093,12 @@ export function apply(ctx) {
             rejection,
             rejection === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
             rejection === 403
-              ? '请求未通过 DSH 的 Host/Origin 校验：请通过 dsh web 打印的地址访问，或将当前访问域名加入 trustedHosts'
-              : 'DSH 登录已失效：请重新打开 dsh web 打印的地址后重试',
+              ? '請求未透過 DSH 的 Host/Origin 驗證：請透過 dsh web 列印的位址存取，或將目前存取網域加入 trustedHosts'
+              : 'DSH 登入已失效：請重新開啟 dsh web 列印的位址後重試',
           )
         }
         if (req.method !== 'GET' && req.headers[PLUGIN_HEADER] !== 'session-delete') {
-          throw httpError(403, 'FORBIDDEN', `缺少 ${PLUGIN_HEADER} 头`)
+          throw httpError(403, 'FORBIDDEN', `缺少 ${PLUGIN_HEADER} 頭`)
         }
         await handler(req, res)
       } catch (error) {
@@ -1109,7 +1109,7 @@ export function apply(ctx) {
     }
   }
 
-  /** workspaceRegistry.list() 的稳定投影（/list 与 /list-stream 共用；失败退空）。 */
+  /** workspaceRegistry.list() 的穩定投影（/list 與 /list-stream 共用；失敗退空）。 */
   async function workspacesView() {
     return Promise.resolve()
       .then(() => ctx.workspaceRegistry.list())
@@ -1129,7 +1129,7 @@ export function apply(ctx) {
       path: `${PREFIX}/list`,
       handler: guard(async (req, res) => {
         if (req.method !== 'GET') return sendJson(res, 405, { error: { code: 'METHOD', message: 'GET only' } })
-        // 运行期间不做 ghost reconcile（见 reconcileArchivedGhosts 注释）。
+        // 執行期間不做 ghost reconcile（見 reconcileArchivedGhosts 註釋）。
         const [sessions, workspaces] = await Promise.all([sessionRecords(), workspacesView()])
         sendJson(res, 200, {
           ok: true,
@@ -1143,15 +1143,15 @@ export function apply(ctx) {
   )
 
   /**
-   * 流式全量清单（NDJSON，逐行 JSON 对象 + '\n'）：
-   *   { type: 'meta', total, workspaces, unarchiveSupported }   首行，总数即时可知
-   *   { type: 'session', session }                              每算完一个会话推一行
-   *   { type: 'error', message }                                中途失败（此后仍发 done 收尾）
-   *   { type: 'done' }                                          结束标记
-   * 与一次性 /list 内容同源（buildRecord）；排序交给客户端（mtimeMs 降序），
-   * 服务端流式期间无序产出。会话多时（标题折叠要 zstd 解压整个日志）一次性
-   * /list 首次可达数秒，本路由让客户端从第一行起就显示「已加载 N / M」。
-   * GET 免自定义头（与其它 GET 一致）；行很小（~200B），无需背压处理。
+   * 串流全量清單（NDJSON，逐行 JSON 物件 + '\n'）：
+   *   { type: 'meta', total, workspaces, unarchiveSupported }   首行，總數即時可知
+   *   { type: 'session', session }                              每算完一個工作階段推一行
+   *   { type: 'error', message }                                中途失敗（此後仍發 done 收尾）
+   *   { type: 'done' }                                          結束標記
+   * 與一次性 /list 內容同源（buildRecord）；排序交給使用者端（mtimeMs 降序），
+   * 服務端串流期間無序產出。工作階段多時（標題摺疊要 zstd 解壓整個日誌）一次性
+   * /list 首次可達數秒，本路由讓使用者端從第一行起就顯示「已載入 N / M」。
+   * GET 免自訂標頭（與其它 GET 一致）；行很小（~200B），無需背壓處理。
    */
   ctx.effect(() =>
     ctx.webServer.register({
@@ -1171,11 +1171,11 @@ export function apply(ctx) {
         const write = (obj) => {
           if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`)
         }
-        // meta 先行：total 来自 inventory（磁盘清单，快），进度分母即时可知
+        // meta 先行：total 來自 inventory（磁碟清單，快），進度分母即時可知
         write({ type: 'meta', total: ids.length, workspaces: await workspacesView(), unarchiveSupported: registryCanUnarchive() })
-        // 阶段 1/2：stat 预检 + 标题批量解析（投影缓存命中为主，miss 合批一次
-        // 解压——见 resolveTitles 注释）。此阶段行尚未流出；缓存全热时毫秒级，
-        // 冷缓存全程解压时进度停在 0/N（一次性代价，侧栏预热后不再出现）。
+        // 階段 1/2：stat 預檢 + 標題批次解析（投影快取命中為主，miss 合批一次
+        // 解壓——見 resolveTitles 註釋）。此階段行尚未流出；快取全熱時毫秒級，
+        // 冷快取全程解壓時進度停在 0/N（一次性代價，側邊欄預熱後不再出現）。
         let preps = []
         let titles = new Map()
         let titleStats = {}
@@ -1191,8 +1191,8 @@ export function apply(ctx) {
         } catch (error) {
           write({ type: 'error', message: String(error?.message ?? error) })
         }
-        // 阶段 3：行快速流出（recordCache 命中者纯组装，miss 者补 dirSize）。
-        // lineage 一并带入：行带上 subagents 计数与 orphan 标记（issue #5）。
+        // 階段 3：行快速流出（recordCache 命中者純組裝，miss 者補 dirSize）。
+        // lineage 一併帶入：行帶上 subagents 計數與 orphan 標記（issue #5）。
         const tRows = Date.now()
         const lineage = lineageOf(byId)
         try {
@@ -1200,7 +1200,7 @@ export function apply(ctx) {
         } catch (error) {
           write({ type: 'error', message: String(error?.message ?? error) })
         }
-        // done 行附带阶段耗时与标题来源统计（诊断性能用，客户端可忽略）
+        // done 行附帶階段耗時與標題來源統計（診斷效能用，使用者端可忽略）
         write({
           type: 'done',
           stats: {
@@ -1222,13 +1222,13 @@ export function apply(ctx) {
       handler: guard(async (req, res) => {
         if (req.method !== 'GET') return sendJson(res, 405, { error: { code: 'METHOD', message: 'GET only' } })
         const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id') ?? ''
-        if (!ID_RE.test(id)) return sendJson(res, 400, { error: { code: 'INVALID_ID', message: '会话 id 非法' } })
+        if (!ID_RE.test(id)) return sendJson(res, 400, { error: { code: 'INVALID_ID', message: '工作階段 id 非法' } })
         const [record] = await sessionRecords([id])
         if (record === undefined) {
-          return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `会话 ${id} 不存在于磁盘记录` } })
+          return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `工作階段 ${id} 不存在於磁碟記錄` } })
         }
-        // 级联预览（issue #5）：该会话的全体后代 id——UI 删除前据此提示
-        // 「将连带删除 N 个子代理会话」。运行中的后代同样列出，由删除时跳过。
+        // 連帶預覽（issue #5）：該工作階段的全體後代 id——UI 刪除前據此提示
+        // 「將連帶刪除 N 個子代理工作階段」。執行中的後代同樣列出，由刪除時跳過。
         const { byId } = await inventory()
         const descendants = descendantsFrom(childrenIndex(byId), id).map((h) => h.id)
         sendJson(res, 200, { ok: true, session: record, descendants })
@@ -1281,7 +1281,7 @@ export function apply(ctx) {
         if (req.method !== 'POST') return sendJson(res, 405, { error: { code: 'METHOD', message: 'POST only' } })
         const body = await readBody(req)
         if (typeof body.id !== 'string' || !ID_RE.test(body.id)) {
-          throw httpError(400, 'INVALID_ID', '会话 id 非法')
+          throw httpError(400, 'INVALID_ID', '工作階段 id 非法')
         }
         const changed = await unarchiveSession(body.id)
         if (changed) await audit('unarchive', { id: body.id })
@@ -1303,10 +1303,10 @@ export function apply(ctx) {
     }),
   )
 
-  // 宿主重启时 reconcile 一次历史归档 ghost（fire-and-forget）。
-  // 此刻所有客户端都将以全新基线重建 list store，已删会话的行不复存在，
-  // 摘除归档 id 是安全的；运行期间则绝不摘除（详见 reconcileArchivedGhosts）。
-  // inject 保证 workspaceRegistry/sessionPersistence 在 apply 前完成 init，
-  // requireState 此处不会抛 "not started yet"。
+  // 宿主重啟時 reconcile 一次歷史歸檔 ghost（fire-and-forget）。
+  // 此刻所有使用者端都將以全新基線重建 list store，已刪工作階段的行不復存在，
+  // 摘除歸檔 id 是安全的；執行期間則絕不摘除（詳見 reconcileArchivedGhosts）。
+  // inject 保證 workspaceRegistry/sessionPersistence 在 apply 前完成 init，
+  // requireState 此處不會拋 "not started yet"。
   reconcileArchivedGhosts().catch(() => {})
 }

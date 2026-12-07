@@ -1,18 +1,18 @@
 /**
  * dsh-session-delete — Client half.
  *
- * 手写 __ModuleLoader__ 包壳（与 tsdown 产物同构），零构建步骤。
+ * 手寫 __ModuleLoader__ 包殼（與 tsdown 產物同構），零建構步驟。
  * 槽位：
- *   settings.section  设置页「归档会话」管理页（唯一入口）：
- *     · 归档会话（默认页签）—— 已归档会话清单：在线还原（解除归档，侧栏
- *       原分组立即可见）+ 单条删除（两步确认）+ 多选批量
- *     · 全部会话 —— 按工作区分组的全量清单，搜索/过滤/批量删除
- *     · 回收站 —— 按名称识别被删会话，多选批量还原 / 彻底删除 / 一键清空
- *   settings.section.icon  上面这一行的导航图标（id 相同即匹配；旧版 DSH 未声明
- *     该槽时不渲染，回退宿主默认图标）
+ *   settings.section  設定頁「歸檔工作階段」管理頁（唯一入口）：
+ *     · 歸檔工作階段（預設分頁）—— 已歸檔工作階段清單：線上還原（解除歸檔，側邊欄
+ *       原分組立即可見）+ 單條刪除（兩步確認）+ 多選批次
+ *     · 全部工作階段 —— 按工作區分組的全量清單，搜尋/篩選/批次刪除
+ *     · 資源回收筒 —— 按名稱識別被刪工作階段，多選批次還原 / 永久刪除 / 一鍵清空
+ *   settings.section.icon  上面這一行的導覽圖示（id 相同即匹配；舊版 DSH 未宣告
+ *     該槽時不渲染，回退宿主預設圖示）
  *
- * 数据全部来自本机 Host API（/api/session-delete/*）；删除当前打开的会话后
- * 经 workspaces.startSession() 切到同工作区空白会话，UI 不悬空。
+ * 資料全部來自本機 Host API（/api/session-delete/*）；刪除目前開啟的工作階段後
+ * 經 workspaces.startSession() 切到同工作區空白工作階段，UI 不懸空。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-session-delete',
@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
     const PREFIX = '/api/session-delete'
     const HDR = 'x-dsh-plugin'
 
-    // ---------- 交互样式（注入 <style>，随插件停止移除） ----------
+    // ---------- 互動樣式（注入 <style>，隨外掛停止移除） ----------
     const CSS = `
       @keyframes sdFade { from { opacity: 0; transform: translateY(2px) } to { opacity: 1; transform: translateY(0) } }
       @keyframes sdSpin { to { transform: rotate(360deg) } }
@@ -36,12 +36,12 @@ window.__ModuleLoader__.load({
       .sd-btn:active:not(:disabled) { transform: scale(.96) }
       .sd-btn:disabled { opacity: .55; cursor: default }
       .sd-spin { display: inline-block; animation: sdSpin .8s linear infinite }
-      /* 列表行：行间真实间距让相邻的选中背景彼此分开；选中/悬停样式统一在类里，
-       * 避免 inline style 压掉 :hover（选中行悬停加深的反馈不能丢）。 */
+      /* 清單行：行間真實間距讓相鄰的選取背景彼此分開；選取/懸停樣式統一在類裡，
+       * 避免 inline style 壓掉 :hover（選取行懸停加深的回饋不能丟）。 */
       .sd-row { border-radius: 6px; margin-bottom: 3px; transition: background .14s ease, box-shadow .14s ease }
       .sd-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 6%, transparent) }
-      /* 选中态三件套：品牌色底 + 3px 左侧强调条 + 1px 内描边——描边让选中行
-       * 在密集列表里「浮」出来，与仅变灰的悬停态拉开层级；切换有 0.14s 过渡。 */
+      /* 選取態三件套：品牌色底 + 3px 左側強調條 + 1px 內描邊——描邊讓選取行
+       * 在密集清單裡「浮」出來，與僅變灰的懸停態拉開層級；切換有 0.14s 過渡。 */
       .sd-row.sd-sel {
         background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
         box-shadow:
@@ -51,12 +51,12 @@ window.__ModuleLoader__.load({
       .sd-row.sd-sel:hover {
         background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
       }
-      /* 复选框统一 14px：会话行/分组头/回收站行三处共用 .sd-check 类——
-       * 尺寸规则挂在类上而非位置派生选择器上，分组头（非 .sd-row）不会漏；
-       * 默认 13px 与显式 14px 混用正是「分组的选择框看起来更小」的原因。 */
+      /* 核取方塊統一 14px：工作階段行/分組頭/資源回收筒行三處共用 .sd-check 類——
+       * 尺寸規則掛在類上而非位置派生選擇器上，分組頭（非 .sd-row）不會漏；
+       * 預設 13px 與顯式 14px 混用正是「分組的選擇框看起來更小」的原因。 */
       .sd-check { width: 14px; height: 14px; flex: none }
-      /* 工作区分组头：标签化（小一号/加粗/次要色），吸顶 + 底部分隔线——
-       * 长列表滚动时分组归属始终可见；与 13px/常规/主色的会话行形成清晰层级。 */
+      /* 工作區分組頭：標籤化（小一號/加粗/次要色），吸頂 + 底部分隔線——
+       * 長清單捲動時分組歸屬始終可見；與 13px/常規/主色的工作階段行形成清晰層級。 */
       .sd-grouphd {
         position: sticky;
         top: 0;
@@ -73,11 +73,11 @@ window.__ModuleLoader__.load({
       .sd-grouphd:first-child { margin-top: 0 }
       .sd-grouphd:hover { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 5%, transparent) }
       /*
-       * 滚动让渡：官方设置面板把 section 内容放进 .options 容器（overflow-y:auto、
-       * 普通 block）——按设计各 section 整体长高、容器滚动，tab 栏会跟着滚走。
-       * 本页激活时（slot 锚点的直接子元素是 .sd-page）把该容器变成有界 flex 列并
-       * 关掉自身滚动，让页面内部的列表区接管滚动、头部区固定。
-       * 选择器只用结构（data-slot 锚点 + 类名），不依赖官方 CSS-module 哈希类名。
+       * 捲動讓渡：官方設定面板把 section 內容放進 .options 容器（overflow-y:auto、
+       * 普通 block）——按設計各 section 整體長高、容器捲動，tab 欄會跟著滾走。
+       * 本頁啟用時（slot 錨點的直接子元素是 .sd-page）把該容器變成有界 flex 列並
+       * 關掉自身捲動，讓頁面內部的清單區接管捲動、頭部區固定。
+       * 選擇器只用結構（data-slot 錨點 + 類名），不依賴官方 CSS-module 雜湊類名。
        */
       div:has(> [data-slot="settings.section"] > .sd-page) {
         display: flex;
@@ -103,28 +103,28 @@ window.__ModuleLoader__.load({
       err: 'var(--dsw-alias-state-error-primary)',
     }
 
-    // ---------- workspaces 客户端服务（apply 时注入） ----------
+    // ---------- workspaces 使用者端服務（apply 時注入） ----------
     let workspacesService = null
-    // 插件 client ctx（apply 时记录）：用于删除/还原后刷新宿主会话列表 store。
+    // 外掛 client ctx（apply 時記錄）：用於刪除/還原後重新整理宿主工作階段清單 store。
     let clientCtx = null
 
     /**
-     * 让操作方客户端的 list store 重拉 session.list 基线。
-     * 删除冷会话后宿主不发任何帧，本客户端 store 里的残留行只能靠基线重拉
-     * 剪掉（mergeOrderedBaseline 会移除基线中不存在的 id）——不刷新的话行虽
-     * 被归档隐藏，却仍留在内存里。refresh 不在 ISessions 类型化接口上（具体
-     * 类 SessionRuntime 的方法），故惰性解析 + 能力探测，失败静默。
+     * 讓操作方使用者端的 list store 重拉 session.list 基線。
+     * 刪除冷工作階段後宿主不發任何幀，本使用者端 store 裡的殘留行只能靠基線重拉
+     * 剪掉（mergeOrderedBaseline 會移除基線中不存在的 id）——不重新整理的話行雖
+     * 被歸檔隱藏，卻仍留在記憶體裡。refresh 不在 ISessions 型別化介面上（具體
+     * 類 SessionRuntime 的方法），故惰性解析 + 能力探測，失敗靜默。
      */
     function refreshClientSessionList() {
       try {
         const s = clientCtx?.sessions ?? clientCtx?.get?.('sessions')
         s?.refresh?.()?.catch?.(() => {})
       } catch {
-        /* 能力缺失时跳过：归档隐藏本身已保证已删会话不复活 */
+        /* 能力缺失時跳過：歸檔隱藏本身已保證已刪工作階段不復活 */
       }
     }
 
-    // ---------- 本机 API ----------
+    // ---------- 本機 API ----------
     async function api(path, options) {
       const res = await fetch(path, options)
       const data = await res.json().catch(() => ({}))
@@ -139,12 +139,12 @@ window.__ModuleLoader__.load({
       })
     }
 
-    // ---------- 批量删除（返回统计与成功 id；命中当前会话时自动切走） ----------
+    // ---------- 批次刪除（返回統計與成功 id；命中目前工作階段時自動切走） ----------
     /**
-     * 级联感知（issue #5）：服务端默认连带删除所选会话的全部子代理子会话。
-     * - 已随某次级联删除的 id 记入 handled：同批后续显式命中时按已删跳过，
-     *   不再对已消失的会话发无谓请求（否则整批被 404 计成失败）；
-     * - cascaded / skippedRunning 汇总进返回值，供通知展示。
+     * 連帶感知（issue #5）：服務端預設連帶刪除所選工作階段的全部子代理子工作階段。
+     * - 已隨某次連帶刪除的 id 記入 handled：同批後續顯式命中時按已刪跳過，
+     *   不再對已消失的工作階段發無謂請求（否則整批被 404 計成失敗）；
+     * - cascaded / skippedRunning 彙總進返回值，供通知展示。
      */
     async function deleteMany(ids, currentId, onProgress) {
       let ok = 0
@@ -203,11 +203,11 @@ window.__ModuleLoader__.load({
     function fmtAgo(ms) {
       if (!ms) return '—'
       const s = Math.floor((Date.now() - ms) / 1000)
-      if (s < 60) return '刚刚'
+      if (s < 60) return '剛剛'
       const m = Math.floor(s / 60)
-      if (m < 60) return `${m} 分钟前`
+      if (m < 60) return `${m} 分鐘前`
       const hh = Math.floor(m / 60)
-      if (hh < 48) return `${hh} 小时前`
+      if (hh < 48) return `${hh} 小時前`
       return `${Math.floor(hh / 24)} 天前`
     }
     function fmtDate(ms) {
@@ -220,7 +220,7 @@ window.__ModuleLoader__.load({
       return String(id ?? '').replace(/^session-/, '').slice(0, 8)
     }
 
-    // ---------- 样式片段 ----------
+    // ---------- 樣式片段 ----------
     const btnBase = {
       display: 'inline-flex',
       alignItems: 'center',
@@ -260,8 +260,8 @@ window.__ModuleLoader__.load({
       opacity: 0.9,
     })
     /**
-     * 统一操作反馈通知：状态点 + 标题 + 详情 + 关闭。
-     * ok 6 秒自动消失；warn/err 常驻直到手动关闭或下一次操作。
+     * 統一操作回饋通知：狀態點 + 標題 + 詳情 + 關閉。
+     * ok 6 秒自動消失；warn/err 常駐直到手動關閉或下一次操作。
      */
     function NoticeBanner({ notice, onClose }) {
       if (!notice) return null
@@ -300,7 +300,7 @@ window.__ModuleLoader__.load({
               key: 'x',
               className: 'sd-btn',
               onClick: onClose,
-              title: '关闭',
+              title: '關閉',
               style: { border: 'none', background: 'transparent', color: T.secondary, cursor: 'pointer', padding: '0 2px', fontSize: 12, lineHeight: '18px', flexShrink: 0 },
             },
             '✕',
@@ -309,8 +309,8 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 单条两步确认删除按钮：第一次点击武装（变红），4 秒内再点执行。 */
-    function ArmDeleteButton({ armed, onArm, onFire, busy, label = '删除', hint }) {
+    /** 單條兩步確認刪除按鈕：第一次點選武裝（變紅），4 秒內再點執行。 */
+    function ArmDeleteButton({ armed, onArm, onFire, busy, label = '刪除', hint }) {
       return h(
         'button',
         {
@@ -326,43 +326,43 @@ window.__ModuleLoader__.load({
           title: hint,
           onClick: armed ? onFire : onArm,
         },
-        armed ? '确认删除' : label,
+        armed ? '確認刪除' : label,
       )
     }
 
     // =========================================================================
-    // 设置页
+    // 設定頁
     // =========================================================================
     function SettingsPage(props) {
       const currentId = props?.currentId
 
-      // 可选 initial* 用于测试注入（生产恒为 undefined → 走 fetch 加载），
-      // 让渲染测试能确定性覆盖「有数据」的分支（页脚/行/分组头等）。
+      // 可選 initial* 用於測試注入（生產恆為 undefined → 走 fetch 載入），
+      // 讓渲染測試能確定性覆蓋「有資料」的分支（頁尾/行/分組頭等）。
       const [tab, setTab] = useState(props?.initialTab ?? 'archived') // archived | all | trash
       const [list, setList] = useState(props?.initialList ?? null)
       const [workspaces, setWorkspaces] = useState(props?.initialWorkspaces ?? [])
       const [trash, setTrash] = useState(props?.initialTrash ?? null)
-      // 按数据域独立的加载/错误状态：回收站后台刷新不会干扰会话页签的按钮与错误提示
+      // 按資料域獨立的載入/錯誤狀態：資源回收筒後臺重新整理不會干擾工作階段分頁的按鈕與錯誤提示
       const [listLoading, setListLoading] = useState(props?.initialListLoading ?? false)
       const [listError, setListError] = useState(props?.initialListError ?? null)
-      // 流式清单进度：{ count, total }——count 为已到达的会话行数，total 来自
-      // 首行 meta。仅首次加载（list === null）时展示，静默刷新不显示。
+      // 串流清單進度：{ count, total }——count 為已到達的工作階段行數，total 來自
+      // 首行 meta。僅首次載入（list === null）時展示，靜默重新整理不顯示。
       const [listProgress, setListProgress] = useState(props?.initialListProgress ?? null)
       const [trashLoading, setTrashLoading] = useState(props?.initialTrashLoading ?? false)
       const [trashError, setTrashError] = useState(props?.initialTrashError ?? null)
-      // 宿主 /list 上报的在线解除归档能力（registry 内部状态机可用性）；
-      // 旧版 DSH 为 false：隐藏还原入口，保留离线 unhide 指引
+      // 宿主 /list 回報的線上解除歸檔能力（registry 內部狀態機可用性）；
+      // 舊版 DSH 為 false：隱藏還原入口，保留離線 unhide 指引
       const [unarchiveSupported, setUnarchiveSupported] = useState(props?.initialUnarchiveSupported ?? true)
       const [query, setQuery] = useState('')
-      const [filter, setFilter] = useState('active') // active | archived | stale30 | all（仅 all 页签）
+      const [filter, setFilter] = useState('active') // active | archived | stale30 | all（僅 all 分頁）
       const [selected, setSelected] = useState(new Set())
       const [busy, setBusy] = useState(false)
       const [progress, setProgress] = useState(null)
       const [notice, setNotice] = useState(null) // { kind: 'ok'|'warn'|'err', title, detail, at }
-      const [arm, setArm] = useState(null) // 单条两步确认的目标（会话 id 或回收站条目名）
+      const [arm, setArm] = useState(null) // 單條兩步確認的目標（工作階段 id 或資源回收筒項目名）
       const [purgeAllArmed, setPurgeAllArmed] = useState(false)
 
-      // ok 类通知 6 秒自动消失（warn/err 常驻，直到手动关闭或下一次操作）
+      // ok 類通知 6 秒自動消失（warn/err 常駐，直到手動關閉或下一次操作）
       useEffect(() => {
         if (!notice || notice.kind !== 'ok') return
         const timer = setTimeout(() => setNotice(null), 6000)
@@ -370,12 +370,12 @@ window.__ModuleLoader__.load({
       }, [notice?.at])
 
       /**
-       * 流式拉取全量清单（/list-stream，NDJSON 逐行）：
-       * 首行 meta 带 total（即时知道总量）与 workspaces；随后每算完一个会话推
-       * 一行。行到达即更新计数（首次加载时居中动画显示「已加载 N / M」），
-       * 全部到齐后客户端按 mtimeMs 降序排序一次性渲染（与旧 /list 的服务端
-       * 排序同序，避免流式期间行序闪跳）。已有数据时静默刷新：保留旧列表，
-       * 仅右上角 ↻ 旋转。
+       * 串流取得全量清單（/list-stream，NDJSON 逐行）：
+       * 首行 meta 帶 total（即時知道總量）與 workspaces；隨後每算完一個工作階段推
+       * 一行。行到達即更新計數（首次載入時居中動畫顯示「已載入 N / M」），
+       * 全部到齊後使用者端按 mtimeMs 降序排序一次性渲染（與舊 /list 的服務端
+       * 排序同序，避免串流期間行序閃跳）。已有資料時靜默重新整理：保留舊清單，
+       * 僅右上角 ↻ 旋轉。
        */
       async function loadList() {
         setListLoading(true)
@@ -389,7 +389,7 @@ window.__ModuleLoader__.load({
               const data = await resp.json().catch(() => ({}))
               if (data?.error?.message) message = data.error.message
             } catch {
-              /* 非 JSON 错误体保留 HTTP 状态码文案 */
+              /* 非 JSON 錯誤體保留 HTTP 狀態碼文案 */
             }
             throw new Error(message)
           }
@@ -413,9 +413,9 @@ window.__ModuleLoader__.load({
                 rows.push(msg.session)
                 setListProgress((p) => ({ count: rows.length, total: p?.total ?? null }))
               } else if (msg.type === 'error') {
-                throw new Error(String(msg.message ?? '流式加载失败'))
+                throw new Error(String(msg.message ?? '串流載入失敗'))
               }
-              // 'done'：循环自然结束，无需处理
+              // 'done'：迴圈自然結束，無需處理
             }
             if (done) break
           }
@@ -445,20 +445,20 @@ window.__ModuleLoader__.load({
         setNotice(null)
         setArm(null)
         setSelected(new Set())
-        // 仅首次（数据为 null）拉取；已有数据直接展示——删除/还原后各动作
-        // 已显式调 loadList/loadTrash 同步，页签来回切换不再重拉（要刷新点 ↻）。
+        // 僅首次（資料為 null）取得；已有資料直接展示——刪除/還原後各動作
+        // 已顯式調 loadList/loadTrash 同步，分頁來回切換不再重拉（要重新整理點 ↻）。
         if (tab === 'trash') {
           if (trash === null) loadTrash()
           return
         }
         if (list === null) {
           loadList()
-          // 预载回收站计数：首开即有「回收站 (N)」徽标，删除后能立即递增
+          // 預載資源回收筒計數：首開即有「資源回收筒 (N)」徽標，刪除後能立即遞增
           if (trash === null) loadTrash()
         }
       }, [tab])
 
-      // 4 秒未确认自动解除武装
+      // 4 秒未確認自動解除武裝
       useEffect(() => {
         if (arm === null && !purgeAllArmed) return
         const t = setTimeout(() => {
@@ -468,32 +468,32 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(t)
       }, [arm, purgeAllArmed])
 
-      // ---------- 动作 ----------
-      /** 删除成功后本地移除对应行，并同步回收站状态（页签徽标即时反映新删条目）。 */
+      // ---------- 動作 ----------
+      /** 刪除成功後本地移除對應行，並同步資源回收筒狀態（分頁徽標即時反映新刪項目）。 */
       function removeDeletedLocally(okIds) {
         if (okIds.length === 0) return
         if (list !== null) {
           const gone = new Set(okIds)
           setList(list.filter((s) => !gone.has(s.id)))
         }
-        loadTrash() // 1ms 级接口；trash 从 null→有值 后「回收站 (N)」徽标立即出现/更新
-        refreshClientSessionList() // 剪掉本客户端 list store 里的残留行
+        loadTrash() // 1ms 級介面；trash 從 null→有值 後「資源回收筒 (N)」徽標立即出現/更新
+        refreshClientSessionList() // 剪掉本使用者端 list store 裡的殘留行
       }
-      /** 在线解除归档成功后本地把对应行标记为未归档：离开归档页签、徽标即时递减。 */
+      /** 線上解除歸檔成功後本地把對應行標記為未歸檔：離開歸檔分頁、徽標即時遞減。 */
       function markUnarchivedLocally(okIds) {
         if (okIds.length === 0 || list === null) return
         const done = new Set(okIds)
         setList(list.map((s) => (done.has(s.id) ? { ...s, archived: false } : s)))
       }
-      /** 成功删除的会话体积合计（按删除前清单精确计算）。 */
+      /** 成功刪除的工作階段體積合計（按刪除前清單精確計算）。 */
       const sizeById = new Map((list ?? []).map((s) => [s.id, s.sizeBytes ?? 0]))
       const freedOf = (okIds) => okIds.reduce((acc, id) => acc + (sizeById.get(id) ?? 0), 0)
       const at = () => Date.now()
-      /** 级联结果后缀（issue #5）：连带删除数 + 运行中跳过数（无级联时为空串）。 */
+      /** 連帶結果字尾（issue #5）：連帶刪除數 + 執行中跳過數（無連帶時為空串）。 */
       const cascadeNote = (r) => {
         const parts = []
-        if (r.cascaded > 0) parts.push(`连带删除 ${r.cascaded} 个子代理会话`)
-        if ((r.skippedRunning ?? []).length > 0) parts.push(`${r.skippedRunning.length} 个子代理运行中已跳过`)
+        if (r.cascaded > 0) parts.push(`連帶刪除 ${r.cascaded} 個子代理工作階段`)
+        if ((r.skippedRunning ?? []).length > 0) parts.push(`${r.skippedRunning.length} 個子代理執行中已跳過`)
         return parts.length > 0 ? ` · ${parts.join(' · ')}` : ''
       }
 
@@ -506,12 +506,12 @@ window.__ModuleLoader__.load({
           if (r.ok > 0) {
             setNotice({
               kind: (r.skippedRunning ?? []).length > 0 ? 'warn' : 'ok',
-              title: `已删除「${title || shortId(id)}」`,
-              detail: `已移入回收站（${fmtSize(freedOf(r.okIds))}）${cascadeNote(r)} · 侧栏已隐藏 · 可在「回收站」页签还原`,
+              title: `已刪除「${title || shortId(id)}」`,
+              detail: `已移入資源回收筒（${fmtSize(freedOf(r.okIds))}）${cascadeNote(r)} · 側邊欄已隱藏 · 可在「資源回收筒」分頁還原`,
               at: at(),
             })
           } else {
-            setNotice({ kind: 'err', title: '删除失败', detail: r.message, at: at() })
+            setNotice({ kind: 'err', title: '刪除失敗', detail: r.message, at: at() })
           }
           removeDeletedLocally(r.okIds)
         } finally {
@@ -528,19 +528,19 @@ window.__ModuleLoader__.load({
           if (r.failed === 0) {
             setNotice({
               kind: (r.skippedRunning ?? []).length > 0 ? 'warn' : 'ok',
-              title: `已删除 ${r.ok} 个会话 · 释放 ${fmtSize(freedOf(r.okIds))}`,
-              detail: `已移入回收站${cascadeNote(r)} · 侧栏已隐藏 · 可在「回收站」页签还原`,
+              title: `已刪除 ${r.ok} 個工作階段 · 釋放 ${fmtSize(freedOf(r.okIds))}`,
+              detail: `已移入資源回收筒${cascadeNote(r)} · 側邊欄已隱藏 · 可在「資源回收筒」分頁還原`,
               at: at(),
             })
           } else if (r.ok > 0) {
             setNotice({
               kind: 'warn',
-              title: `已删除 ${r.ok} 个 · ${r.failed} 个失败`,
-              detail: `成功部分已入回收站；首条失败：${r.message}`,
+              title: `已刪除 ${r.ok} 個 · ${r.failed} 個失敗`,
+              detail: `成功部分已入資源回收筒；第一筆失敗：${r.message}`,
               at: at(),
             })
           } else {
-            setNotice({ kind: 'err', title: `全部删除失败（${r.failed} 个）`, detail: r.message, at: at() })
+            setNotice({ kind: 'err', title: `全部刪除失敗（${r.failed} 個）`, detail: r.message, at: at() })
           }
           removeDeletedLocally(r.okIds)
         } finally {
@@ -557,15 +557,15 @@ window.__ModuleLoader__.load({
           markUnarchivedLocally([id])
           setNotice({
             kind: 'ok',
-            title: `已还原「${title || shortId(id)}」`,
-            detail: '已解除归档 · 侧栏原分组立即可见',
+            title: `已還原「${title || shortId(id)}」`,
+            detail: '已解除歸檔 · 側邊欄原分組立即可見',
             at: at(),
           })
         } catch (e) {
           const code = e?.data?.error?.code
           setNotice({
             kind: code === 'UNSUPPORTED' ? 'warn' : 'err',
-            title: '还原失败',
+            title: '還原失敗',
             detail: String(e?.message ?? e),
             at: at(),
           })
@@ -575,7 +575,7 @@ window.__ModuleLoader__.load({
       }
       async function fireBatchUnarchive(ids) {
         setBusy(true)
-        setProgress({ done: 0, total: ids.length, label: '还原中' })
+        setProgress({ done: 0, total: ids.length, label: '還原中' })
         let ok = 0
         let failed = 0
         let message = null
@@ -591,15 +591,15 @@ window.__ModuleLoader__.load({
               failed += 1
               if (message === null) message = `${shortId(id)}：${e?.message ?? e}`
             }
-            setProgress({ done: i + 1, total: ids.length, label: '还原中' })
+            setProgress({ done: i + 1, total: ids.length, label: '還原中' })
           }
           markUnarchivedLocally(okIds)
           if (failed === 0) {
-            setNotice({ kind: 'ok', title: `已还原 ${ok} 个会话`, detail: '已解除归档 · 侧栏原分组立即可见', at: at() })
+            setNotice({ kind: 'ok', title: `已還原 ${ok} 個工作階段`, detail: '已解除歸檔 · 側邊欄原分組立即可見', at: at() })
           } else if (ok > 0) {
-            setNotice({ kind: 'warn', title: `已还原 ${ok} 个 · ${failed} 个失败`, detail: `首条失败：${message}`, at: at() })
+            setNotice({ kind: 'warn', title: `已還原 ${ok} 個 · ${failed} 個失敗`, detail: `第一筆失敗：${message}`, at: at() })
           } else {
-            setNotice({ kind: 'err', title: `全部还原失败（${failed} 个）`, detail: message, at: at() })
+            setNotice({ kind: 'err', title: `全部還原失敗（${failed} 個）`, detail: message, at: at() })
           }
         } finally {
           setBusy(false)
@@ -612,25 +612,25 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           const r = await post(`${PREFIX}/restore`, { entry })
-          // 级联还原（issue #5）：随该会话一并删除的子代理会话被服务端带回来
-          const casc = (r?.cascadeRestored ?? []).length > 0 ? ` · 连带还原 ${r.cascadeRestored.length} 个子代理会话` : ''
+          // 連帶還原（issue #5）：隨該工作階段一併刪除的子代理工作階段被服務端帶回來
+          const casc = (r?.cascadeRestored ?? []).length > 0 ? ` · 連帶還原 ${r.cascadeRestored.length} 個子代理工作階段` : ''
           if (r.stillArchived) {
             setNotice({
               kind: 'warn',
-              title: `文件已还原（${shortId(r.id ?? '')}）`,
-              detail: `当前 DSH 版本无法在线解除归档；彻底找回见 README 的 unhide 步骤${casc}`,
+              title: `檔案已還原（${shortId(r.id ?? '')}）`,
+              detail: `目前 DSH 版本無法線上解除歸檔；永久找回見 README 的 unhide 步驟${casc}`,
               at: at(),
             })
           } else {
-            setNotice({ kind: 'ok', title: `已还原（${shortId(r.id ?? '')}）`, detail: `已解除归档 · 侧栏原分组立即可见${casc}`, at: at() })
+            setNotice({ kind: 'ok', title: `已還原（${shortId(r.id ?? '')}）`, detail: `已解除歸檔 · 側邊欄原分組立即可見${casc}`, at: at() })
           }
         } catch (e) {
-          setNotice({ kind: 'err', title: '还原失败', detail: String(e?.message ?? e), at: at() })
+          setNotice({ kind: 'err', title: '還原失敗', detail: String(e?.message ?? e), at: at() })
         } finally {
           setBusy(false)
           await loadTrash()
-          loadList() // 还原的会话回到清单（归档页签/全部页签与徽标同步）
-          refreshClientSessionList() // 拉最新基线，让还原的会话行数据与磁盘一致
+          loadList() // 還原的工作階段回到清單（歸檔分頁/全部分頁與徽標同步）
+          refreshClientSessionList() // 拉最新基線，讓還原的工作階段行資料與磁碟一致
         }
       }
       async function firePurge(entry) {
@@ -638,9 +638,9 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           await post(`${PREFIX}/purge`, { entry })
-          setNotice({ kind: 'ok', title: '已彻底删除 1 项', detail: '回收站中已不可恢复', at: at() })
+          setNotice({ kind: 'ok', title: '已永久刪除 1 項', detail: '資源回收筒中已無法復原', at: at() })
         } catch (e) {
-          setNotice({ kind: 'err', title: '彻底删除失败', detail: String(e?.message ?? e), at: at() })
+          setNotice({ kind: 'err', title: '永久刪除失敗', detail: String(e?.message ?? e), at: at() })
         } finally {
           setBusy(false)
           await loadTrash()
@@ -651,19 +651,19 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           const r = await post(`${PREFIX}/purge`, { all: true })
-          setNotice({ kind: 'ok', title: `已清空回收站（${r.count ?? 0} 项）`, detail: null, at: at() })
+          setNotice({ kind: 'ok', title: `已清空資源回收筒（${r.count ?? 0} 項）`, detail: null, at: at() })
         } catch (e) {
-          setNotice({ kind: 'err', title: '清空失败', detail: String(e?.message ?? e), at: at() })
+          setNotice({ kind: 'err', title: '清空失敗', detail: String(e?.message ?? e), at: at() })
         } finally {
           setBusy(false)
           await loadTrash()
         }
       }
-      /** 批量还原回收站条目：文件归位 + 自动解除归档，逐条容错。 */
+      /** 批次還原資源回收筒項目：檔案歸位 + 自動解除歸檔，逐條容錯。 */
       async function fireBatchRestore(entries) {
         setArm(null)
         setBusy(true)
-        setProgress({ done: 0, total: entries.length, label: '还原中' })
+        setProgress({ done: 0, total: entries.length, label: '還原中' })
         let ok = 0
         let failed = 0
         let message = null
@@ -676,19 +676,19 @@ window.__ModuleLoader__.load({
               failed += 1
               if (message === null) message = String(e?.message ?? e)
             }
-            setProgress({ done: i + 1, total: entries.length, label: '还原中' })
+            setProgress({ done: i + 1, total: entries.length, label: '還原中' })
           }
           if (failed === 0) {
             setNotice({
               kind: 'ok',
-              title: `已还原 ${ok} 项`,
-              detail: unarchiveSupported ? '已解除归档 · 侧栏原分组立即可见' : '文件已归位；解除归档见「归档会话」页签',
+              title: `已還原 ${ok} 項`,
+              detail: unarchiveSupported ? '已解除歸檔 · 側邊欄原分組立即可見' : '檔案已歸位；解除歸檔見「歸檔工作階段」分頁',
               at: at(),
             })
           } else if (ok > 0) {
-            setNotice({ kind: 'warn', title: `已还原 ${ok} 项 · ${failed} 项失败`, detail: `首条失败：${message}`, at: at() })
+            setNotice({ kind: 'warn', title: `已還原 ${ok} 項 · ${failed} 項失敗`, detail: `第一筆失敗：${message}`, at: at() })
           } else {
-            setNotice({ kind: 'err', title: `全部还原失败（${failed} 项）`, detail: message, at: at() })
+            setNotice({ kind: 'err', title: `全部還原失敗（${failed} 項）`, detail: message, at: at() })
           }
         } finally {
           setBusy(false)
@@ -699,12 +699,12 @@ window.__ModuleLoader__.load({
           refreshClientSessionList()
         }
       }
-      /** 批量彻底删除所选条目（两步确认后进入）。 */
+      /** 批次永久刪除所選項目（兩步確認後進入）。 */
       async function fireBatchPurgeSelected() {
         const entries = [...selected]
         setArm(null)
         setBusy(true)
-        setProgress({ done: 0, total: entries.length, label: '彻底删除中' })
+        setProgress({ done: 0, total: entries.length, label: '永久刪除中' })
         let ok = 0
         let failed = 0
         let message = null
@@ -717,14 +717,14 @@ window.__ModuleLoader__.load({
               failed += 1
               if (message === null) message = String(e?.message ?? e)
             }
-            setProgress({ done: i + 1, total: entries.length, label: '彻底删除中' })
+            setProgress({ done: i + 1, total: entries.length, label: '永久刪除中' })
           }
           if (failed === 0) {
-            setNotice({ kind: 'ok', title: `已彻底删除 ${ok} 项`, detail: '回收站中已不可恢复', at: at() })
+            setNotice({ kind: 'ok', title: `已永久刪除 ${ok} 項`, detail: '資源回收筒中已無法復原', at: at() })
           } else if (ok > 0) {
-            setNotice({ kind: 'warn', title: `已彻底删除 ${ok} 项 · ${failed} 项失败`, detail: `首条失败：${message}`, at: at() })
+            setNotice({ kind: 'warn', title: `已永久刪除 ${ok} 項 · ${failed} 項失敗`, detail: `第一筆失敗：${message}`, at: at() })
           } else {
-            setNotice({ kind: 'err', title: `全部彻底删除失败（${failed} 项）`, detail: message, at: at() })
+            setNotice({ kind: 'err', title: `全部永久刪除失敗（${failed} 項）`, detail: message, at: at() })
           }
         } finally {
           setBusy(false)
@@ -734,10 +734,10 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // ---------- 数据视图 ----------
+      // ---------- 資料檢視 ----------
       const sessions = list ?? []
       const archivedSessions = sessions.filter((s) => s.archived)
-      // 孤儿会话数（issue #5）：>0 时「全部会话」工具条出现「孤儿」过滤按钮
+      // 孤兒工作階段數（issue #5）：>0 時「全部工作階段」工具條出現「孤兒」篩選按鈕
       const orphanCount = sessions.filter((s) => s.orphan).length
       const q = query.trim().toLowerCase()
       const now = Date.now()
@@ -751,7 +751,7 @@ window.__ModuleLoader__.load({
       })
 
       const toggle = (id) => {
-        // 批量删除/彻底删除处于武装态时改选集会让按钮计数失真——直接解除武装
+        // 批次刪除/永久刪除處於武裝態時改選集會讓按鈕計數失真——直接解除武裝
         if (arm === 'trash-sel' || arm === 'sel:del') setArm(null)
         setSelected((prev) => {
           const next = new Set(prev)
@@ -775,13 +775,13 @@ window.__ModuleLoader__.load({
 
       const groups = new Map()
       for (const s of filteredAll) {
-        const key = s.cwd ?? '(无目录)'
+        const key = s.cwd ?? '(無目錄)'
         if (!groups.has(key)) groups.set(key, [])
         groups.get(key).push(s)
       }
       const groupMeta = (key) => {
         const ws = workspaces.find((w) => w.path === key)
-        const name = ws?.title || (key === '(无目录)' ? key : key.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || key)
+        const name = ws?.title || (key === '(無目錄)' ? key : key.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || key)
         return { name, path: key }
       }
 
@@ -821,7 +821,7 @@ window.__ModuleLoader__.load({
       const selectedBytes = (rows) => rows.filter((s) => selected.has(s.id)).reduce((acc, s) => acc + (s.sizeBytes ?? 0), 0)
 
       // ---------- 行渲染 ----------
-      /** 会话行：整行可点击切换选中（复选框/操作按钮自身阻止冒泡）。选中态样式见 .sd-sel。 */
+      /** 工作階段行：整行可點選切換選取（核取方塊/操作按鈕自身阻止冒泡）。選取態樣式見 .sd-sel。 */
       const sessionRow = (s, opts) => {
         const isSel = selected.has(s.id)
         return h(
@@ -854,13 +854,13 @@ window.__ModuleLoader__.load({
               { key: 't', style: { fontSize: 13, color: T.label, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }, title: `${s.title ?? '未命名'}\n${s.id}\n${s.cwd ?? ''}` },
               s.title || `未命名 · ${shortId(s.id)}`,
             ),
-            s.running ? h('span', { key: 'r', style: tagStyle(T.err) }, '运行中') : null,
-            s.live && !s.running ? h('span', { key: 'lv', style: tagStyle(T.brand) }, '打开中') : null,
+            s.running ? h('span', { key: 'r', style: tagStyle(T.err) }, '執行中') : null,
+            s.live && !s.running ? h('span', { key: 'lv', style: tagStyle(T.brand) }, '開啟中') : null,
             s.origin === 'subagent' ? h('span', { key: 'sa', style: tagStyle(T.warn) }, '子代理') : null,
             s.subagents > 0
-              ? h('span', { key: 'sc', style: tagStyle(T.brand), title: '删除该会话时会一并移入回收站（可在回收站一并还原）' }, `子会话 ×${s.subagents}`)
+              ? h('span', { key: 'sc', style: tagStyle(T.brand), title: '刪除該工作階段時會一併移入資源回收筒（可在資源回收筒一併還原）' }, `子工作階段 ×${s.subagents}`)
               : null,
-            s.orphan ? h('span', { key: 'or', style: tagStyle(T.err), title: '父会话已不在磁盘：这是历史删除遗留的孤儿会话，可安全删除' }, '孤儿') : null,
+            s.orphan ? h('span', { key: 'or', style: tagStyle(T.err), title: '父工作階段已不在磁碟：這是歷史刪除遺留的孤兒工作階段，可安全刪除' }, '孤兒') : null,
             h('span', { key: 'm', title: fmtDate(s.mtimeMs), style: { fontSize: 11, color: T.secondary, flexShrink: 0, width: 64, textAlign: 'right' } }, fmtAgo(s.mtimeMs)),
             h('span', { key: 's', style: { fontSize: 11, color: T.secondary, flexShrink: 0, width: 64, textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtSize(s.sizeBytes)),
             opts?.restore
@@ -871,9 +871,9 @@ window.__ModuleLoader__.load({
                     className: 'sd-btn',
                     style: { ...smallBtn, borderColor: `color-mix(in srgb, ${T.brand} 45%, ${T.border})`, color: T.brand },
                     disabled: busy,
-                    title: '解除归档：会话立即回到侧栏原分组',
+                    title: '解除歸檔：工作階段立即回到側邊欄原分組',
                     onClick: () => fireSingleUnarchive(s.id),
-                  }, '还原'),
+                  }, '還原'),
                 )
               : null,
             opts?.singleDelete
@@ -886,8 +886,8 @@ window.__ModuleLoader__.load({
                     onFire: () => fireSingleDelete(s.id),
                     busy,
                     hint: s.subagents > 0
-                      ? `删除后移入回收站，并连带其 ${s.subagents} 个子代理子会话；均可在「回收站」页签一并还原`
-                      : '删除后移入回收站并保持侧栏隐藏，可在「回收站」页签还原',
+                      ? `刪除後移入資源回收筒，並連帶其 ${s.subagents} 個子代理子工作階段；均可在「資源回收筒」分頁一併還原`
+                      : '刪除後移入資源回收筒並保持側邊欄隱藏，可在「資源回收筒」分頁還原',
                   }),
                 )
               : null,
@@ -895,8 +895,8 @@ window.__ModuleLoader__.load({
         )
       }
 
-      /** 回收站行：与会话行同款多选交互（整行点击选中，按钮阻止冒泡）。
-       * 主文本优先显示会话名（删除时随 meta.json 带入），旧条目无标题回退 id。 */
+      /** 資源回收筒行：與工作階段行同款多選互動（整行點選選取，按鈕阻止冒泡）。
+       * 主文字優先顯示工作階段名（刪除時隨 meta.json 帶入），舊項目無標題回退 id。 */
       const trashRow = (it) => {
         const isSel = selected.has(it.entry)
         return h(
@@ -923,14 +923,14 @@ window.__ModuleLoader__.load({
               it.title || it.id,
             ),
             it.origin === 'subagent'
-              ? h('span', { key: 'sa', style: tagStyle(T.warn), title: it.cascadeOf ? '随主会话一并删除的子代理会话；还原主会话时会一并还原' : '子代理会话' }, '子代理')
+              ? h('span', { key: 'sa', style: tagStyle(T.warn), title: it.cascadeOf ? '隨主工作階段一併刪除的子代理工作階段；還原主工作階段時會一併還原' : '子代理工作階段' }, '子代理')
               : null,
             h('span', { key: 'm', title: it.trashedAt ?? '', style: { fontSize: 11, color: T.secondary, flexShrink: 0, width: 64, textAlign: 'right' } }, fmtAgo(it.trashedAt ? Date.parse(it.trashedAt) : 0)),
             h('span', { key: 's', style: { fontSize: 11, color: T.secondary, flexShrink: 0, width: 64, textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtSize(it.sizeBytes)),
             h(
               'span',
               { key: 'rw', onClick: (e) => e.stopPropagation(), style: { display: 'inline-flex', flexShrink: 0 } },
-              h('button', { className: 'sd-btn', style: { ...smallBtn, borderColor: `color-mix(in srgb, ${T.brand} 45%, ${T.border})`, color: T.brand }, disabled: busy, onClick: () => fireRestore(it.entry) }, '还原'),
+              h('button', { className: 'sd-btn', style: { ...smallBtn, borderColor: `color-mix(in srgb, ${T.brand} 45%, ${T.border})`, color: T.brand }, disabled: busy, onClick: () => fireRestore(it.entry) }, '還原'),
             ),
             h(
               'span',
@@ -940,17 +940,17 @@ window.__ModuleLoader__.load({
                 onArm: () => setArm(`t:${it.entry}`),
                 onFire: () => firePurge(it.entry),
                 busy,
-                label: '彻底删除',
+                label: '永久刪除',
               }),
             ),
           ],
         )
       }
 
-      // ---------- 页签内容（仅滚动列表区） ----------
+      // ---------- 分頁內容（僅捲動清單區） ----------
       /**
-       * 首次加载的居中过渡动画：在滚动区（flex:1 定高）内水平垂直居中。
-       * spinner 下方显示主文案，流式清单再下方显示真实进度「已加载 N / M 个会话」。
+       * 首次載入的居中過渡動畫：在捲動區（flex:1 定高）內水平垂直居中。
+       * spinner 下方顯示主文案，串流清單再下方顯示真實進度「已載入 N / M 個工作階段」。
        */
       function CenterLoading({ label, count, total }) {
         return h(
@@ -963,7 +963,7 @@ window.__ModuleLoader__.load({
               ? h(
                   'div',
                   { key: 'c', style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))', fontVariantNumeric: 'tabular-nums' } },
-                  `已加载 ${count}${typeof total === 'number' ? ` / ${total}` : ''} 个会话`,
+                  `已載入 ${count}${typeof total === 'number' ? ` / ${total}` : ''} 個工作階段`,
                 )
               : null,
           ],
@@ -971,40 +971,40 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 首次加载失败态（数据仍为 null 时请求出错）。不能落到各页签的空态文案：
-       * 对删除工具来说，「红字报错 + 没有会话」容易被读成数据丢了。已有数据时的
-       * 刷新失败不走这里——旧列表保持可操作，错误仍显示在页面顶部那一行。
+       * 首次載入失敗態（資料仍為 null 時請求出錯）。不能落到各分頁的空態文案：
+       * 對刪除工具來說，「紅字報錯 + 沒有工作階段」容易被讀成資料丟了。已有資料時的
+       * 重新整理失敗不走這裡——舊清單保持可操作，錯誤仍顯示在頁面頂部那一行。
        */
       function LoadFailed({ title, message, onRetry }) {
         return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0', lineHeight: '20px' } }, [
           h('div', { key: 't', style: { color: T.err, fontWeight: 600 } }, title),
           message ? h('div', { key: 'm', style: { marginTop: 4 } }, message) : null,
-          h('button', { key: 'r', className: 'sd-btn', style: { ...smallBtn, marginTop: 8 }, onClick: onRetry }, '重试'),
+          h('button', { key: 'r', className: 'sd-btn', style: { ...smallBtn, marginTop: 8 }, onClick: onRetry }, '重試'),
         ])
       }
-      const LIST_FAILED_TITLE = '会话清单加载失败，尚未读取到任何数据。'
+      const LIST_FAILED_TITLE = '工作階段清單載入失敗，尚未讀取到任何資料。'
 
       function ArchivedTab() {
-        if (listLoading && list === null) return h(CenterLoading, { label: '正在读取会话数据', count: listProgress?.count, total: listProgress?.total })
+        if (listLoading && list === null) return h(CenterLoading, { label: '正在讀取工作階段資料', count: listProgress?.count, total: listProgress?.total })
         if (list === null && listError) return h(LoadFailed, { title: LIST_FAILED_TITLE, message: listError, onRetry: loadList })
         if (archivedSessions.length === 0) {
           return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0', lineHeight: '20px' } }, [
-            h('div', { key: 'a' }, '没有已归档的会话。'),
-            h('div', { key: 'b', style: { marginTop: 4 } }, '在侧栏会话上右键「归档会话」后，可在此处真正删除其磁盘记录。'),
+            h('div', { key: 'a' }, '沒有已歸檔的工作階段。'),
+            h('div', { key: 'b', style: { marginTop: 4 } }, '在側邊欄工作階段上右鍵「歸檔工作階段」後，可在此處真正刪除其磁碟記錄。'),
           ])
         }
         return h('div', null, archivedSessions.map((s) => sessionRow(s, { singleDelete: true, restore: unarchiveSupported })))
       }
 
       function AllTab() {
-        if (listLoading && list === null) return h(CenterLoading, { label: '正在读取会话数据', count: listProgress?.count, total: listProgress?.total })
+        if (listLoading && list === null) return h(CenterLoading, { label: '正在讀取工作階段資料', count: listProgress?.count, total: listProgress?.total })
         if (list === null && listError) return h(LoadFailed, { title: LIST_FAILED_TITLE, message: listError, onRetry: loadList })
-        if (sessions.length === 0) return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '没有可列出的会话')
+        if (sessions.length === 0) return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '沒有可列出的工作階段')
         return h(
           'div',
           null,
           groups.size === 0
-            ? h('div', { key: 'e', style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '当前过滤条件下没有会话')
+            ? h('div', { key: 'e', style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '目前篩選條件下沒有工作階段')
             : [...groups].map(([key, groupSessions]) => {
                 const meta = groupMeta(key)
                 return h(
@@ -1026,7 +1026,7 @@ window.__ModuleLoader__.load({
                         style: { accentColor: T.brand, cursor: 'pointer' },
                       }),
                       h('span', { key: 'n', style: { fontSize: 12, fontWeight: 600, color: T.secondary, letterSpacing: 0.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: meta.path }, meta.name),
-                      h('span', { key: 'i', style: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))', flexShrink: 0 } }, `${groupSessions.length} 会话 · ${fmtSize(groupSessions.reduce((a, s) => a + (s.sizeBytes ?? 0), 0))}`),
+                      h('span', { key: 'i', style: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))', flexShrink: 0 } }, `${groupSessions.length} 工作階段 · ${fmtSize(groupSessions.reduce((a, s) => a + (s.sizeBytes ?? 0), 0))}`),
                     ]),
                     ...groupSessions.map((s) => sessionRow(s, { indent: true, singleDelete: true, restore: s.archived && unarchiveSupported })),
                   ],
@@ -1036,21 +1036,21 @@ window.__ModuleLoader__.load({
       }
 
       function TrashTab() {
-        if (trashLoading && trash === null) return h(CenterLoading, { label: '正在读取回收站' })
+        if (trashLoading && trash === null) return h(CenterLoading, { label: '正在讀取資源回收筒' })
         if (trash === null && trashError) {
-          return h(LoadFailed, { title: '回收站加载失败，尚未读取到任何数据。', message: trashError, onRetry: loadTrash })
+          return h(LoadFailed, { title: '資源回收筒載入失敗，尚未讀取到任何資料。', message: trashError, onRetry: loadTrash })
         }
         const items = trash ?? []
         return h(
           'div',
           null,
           items.length === 0
-            ? h('div', { key: 'e', style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '回收站为空')
+            ? h('div', { key: 'e', style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '資源回收筒為空')
             : items.map((it) => trashRow(it)),
         )
       }
 
-      // ---------- 底部操作条 ----------
+      // ---------- 底部操作條 ----------
       function Footer() {
         if (tab === 'trash') {
           const items = trash ?? []
@@ -1066,15 +1066,15 @@ window.__ModuleLoader__.load({
                 'span',
                 { key: 'n', style: { fontSize: 12, color: T.secondary } },
                 busy
-                  ? `${progress?.label ?? '处理中'} ${progress?.done ?? 0}/${progress?.total ?? 0}`
+                  ? `${progress?.label ?? '處理中'} ${progress?.done ?? 0}/${progress?.total ?? 0}`
                   : selected.size > 0
-                    ? `已选 ${selected.size} 项 · ${fmtSize(selItems.reduce((a, i) => a + (i.sizeBytes ?? 0), 0))}`
-                    : `${items.length} 项 · ${fmtSize(items.reduce((a, i) => a + (i.sizeBytes ?? 0), 0))}`,
+                    ? `已選 ${selected.size} 項 · ${fmtSize(selItems.reduce((a, i) => a + (i.sizeBytes ?? 0), 0))}`
+                    : `${items.length} 項 · ${fmtSize(items.reduce((a, i) => a + (i.sizeBytes ?? 0), 0))}`,
               ),
               h(
                 'button',
                 { key: 'all', className: 'sd-btn', style: smallBtn, disabled: busy || trashLoading, onClick: () => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.entry))) },
-                allSelected ? '取消全选' : `全选 (${items.length})`,
+                allSelected ? '取消全選' : `全選 (${items.length})`,
               ),
               selected.size > 0
                 ? h('button', { key: 'c', className: 'sd-btn', style: smallBtn, disabled: busy, onClick: () => setSelected(new Set()) }, '清除')
@@ -1086,10 +1086,10 @@ window.__ModuleLoader__.load({
                   className: 'sd-btn',
                   style: { ...smallBtn, borderColor: `color-mix(in srgb, ${T.brand} 45%, ${T.border})`, color: T.brand, fontWeight: 600 },
                   disabled: busy || selected.size === 0,
-                  title: '还原所选：文件归位并解除归档',
+                  title: '還原所選：檔案歸位並解除歸檔',
                   onClick: () => fireBatchRestore([...selected]),
                 },
-                `还原所选 (${selected.size})`,
+                `還原所選 (${selected.size})`,
               ),
               h(
                 'button',
@@ -1100,7 +1100,7 @@ window.__ModuleLoader__.load({
                   disabled: busy || selected.size === 0,
                   onClick: () => (purgeSelArmed ? fireBatchPurgeSelected() : setArm('trash-sel')),
                 },
-                purgeSelArmed ? `确认彻底删除 (${selected.size})` : `彻底删除所选 (${selected.size})`,
+                purgeSelArmed ? `確認永久刪除 (${selected.size})` : `永久刪除所選 (${selected.size})`,
               ),
               h(
                 'button',
@@ -1111,27 +1111,27 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onClick: () => (purgeAllArmed ? firePurgeAll() : setPurgeAllArmed(true)),
                 },
-                purgeAllArmed ? '确认清空（不可恢复）' : '清空回收站',
+                purgeAllArmed ? '確認清空（無法復原）' : '清空資源回收筒',
               ),
             ]),
           )
         }
         const rows = tab === 'archived' ? archivedSessions : filteredAll
         if (rows.length === 0) return null
-        // 全选切换：作用于当前页签的可见行（归档页=全部归档；全部会话页=过滤+搜索后）
+        // 全選切換：作用於目前分頁的可見行（歸檔頁=全部歸檔；全部工作階段頁=篩選+搜尋後）
         const allSelected = rows.every((s) => selected.has(s.id))
         const toggleSelectAll = () => setSelected(allSelected ? new Set() : new Set(rows.map((s) => s.id)))
         const showRestore = tab === 'archived' && unarchiveSupported
-        // 批量删除与行内单删/回收站清空同款两步确认：第一次点击武装（4 秒有效），
-        // 再点执行——误触不会一次删掉整组会话。改选集/切页签会自动解除武装。
+        // 批次刪除與行內單刪/資源回收筒清空同款兩步確認：第一次點選武裝（4 秒有效），
+        // 再點執行——誤觸不會一次刪掉整組工作階段。改選集/切分頁會自動解除武裝。
         const batchDelArmed = arm === 'sel:del'
         return h('div', { style: { borderTop: `1px solid ${T.border}`, paddingTop: 8, marginTop: 8, flex: 'none' } }, [
           h('div', { key: 'b', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
-            h('span', { key: 'n', style: { fontSize: 12, color: T.secondary } }, busy ? `${progress?.label ?? '删除中'} ${progress?.done ?? 0}/${progress?.total ?? 0}` : `已选 ${selected.size} 项 · ${fmtSize(selectedBytes(rows))}`),
+            h('span', { key: 'n', style: { fontSize: 12, color: T.secondary } }, busy ? `${progress?.label ?? '刪除中'} ${progress?.done ?? 0}/${progress?.total ?? 0}` : `已選 ${selected.size} 項 · ${fmtSize(selectedBytes(rows))}`),
             h(
               'button',
-              { key: 'all', className: 'sd-btn', style: smallBtn, disabled: busy || listLoading, onClick: toggleSelectAll, title: allSelected ? '取消选择当前列表的全部会话' : '选中当前列表的全部会话（跟随过滤与搜索）' },
-              allSelected ? '取消全选' : `全选 (${rows.length})`,
+              { key: 'all', className: 'sd-btn', style: smallBtn, disabled: busy || listLoading, onClick: toggleSelectAll, title: allSelected ? '取消選取目前清單的全部工作階段' : '選取目前清單的全部工作階段（跟隨篩選與搜尋）' },
+              allSelected ? '取消全選' : `全選 (${rows.length})`,
             ),
             selected.size > 0
               ? h('button', { key: 'c', className: 'sd-btn', style: smallBtn, disabled: busy, onClick: () => setSelected(new Set()) }, '清除')
@@ -1144,10 +1144,10 @@ window.__ModuleLoader__.load({
                     className: 'sd-btn',
                     style: { ...smallBtn, marginLeft: 'auto', borderColor: `color-mix(in srgb, ${T.brand} 45%, ${T.border})`, color: T.brand, fontWeight: 600 },
                     disabled: busy || selected.size === 0,
-                    title: '解除所选会话的归档：侧栏原分组立即可见',
+                    title: '解除所選工作階段的歸檔：側邊欄原分組立即可見',
                     onClick: () => fireBatchUnarchive([...selected]),
                   },
-                  `还原所选 (${selected.size})`,
+                  `還原所選 (${selected.size})`,
                 )
               : null,
             h(
@@ -1157,17 +1157,17 @@ window.__ModuleLoader__.load({
                 className: 'sd-btn',
                 style: { ...smallBtn, marginLeft: showRestore ? 0 : 'auto', background: selected.size > 0 ? T.err : 'transparent', borderColor: selected.size > 0 ? T.err : T.border, color: selected.size > 0 ? '#fff' : T.label, fontWeight: 600 },
                 disabled: busy || selected.size === 0,
-                title: '删除后移入回收站（各自的子代理子会话会一并移入），可在「回收站」页签还原',
+                title: '刪除後移入資源回收筒（各自的子代理子工作階段會一併移入），可在「資源回收筒」分頁還原',
                 onClick: () => (batchDelArmed ? fireBatchDelete([...selected]) : setArm('sel:del')),
               },
               busy ? h('span', { className: 'sd-spin' }, '↻') : null,
-              batchDelArmed ? `确认删除 (${selected.size})` : `删除所选 (${selected.size})`,
+              batchDelArmed ? `確認刪除 (${selected.size})` : `刪除所選 (${selected.size})`,
             ),
           ]),
         ])
       }
 
-      // ---------- 固定工具区（不随列表滚动） ----------
+      // ---------- 固定工具區（不隨清單捲動） ----------
       function Toolbar() {
         if (tab === 'all' && list !== null && sessions.length > 0) {
           const filterBtn = (id, label) =>
@@ -1180,12 +1180,12 @@ window.__ModuleLoader__.load({
             'div',
             { key: 'tb-all', style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0 0', flex: 'none' } },
             [
-              h('input', { key: 'q', style: { ...inputStyle, width: 160 }, placeholder: '搜索标题 / id', value: query, onChange: (e) => setQuery(e.target.value) }),
-              filterBtn('active', '未归档'),
-              filterBtn('stale30', '30 天未动'),
-              filterBtn('archived', '已归档'),
-              // 孤儿过滤（issue #5）：父会话已删的遗留子会话集中清理入口
-              orphanCount > 0 ? filterBtn('orphan', `孤儿 (${orphanCount})`) : null,
+              h('input', { key: 'q', style: { ...inputStyle, width: 160 }, placeholder: '搜尋標題 / id', value: query, onChange: (e) => setQuery(e.target.value) }),
+              filterBtn('active', '未歸檔'),
+              filterBtn('stale30', '30 天未動'),
+              filterBtn('archived', '已歸檔'),
+              // 孤兒篩選（issue #5）：父工作階段已刪的遺留子工作階段集中清理入口
+              orphanCount > 0 ? filterBtn('orphan', `孤兒 (${orphanCount})`) : null,
               filterBtn('all', '全部'),
               h('span', { key: 'n', style: { fontSize: 12, color: T.secondary, marginLeft: 'auto' } }, `${filteredAll.length} / ${sessions.length}`),
             ],
@@ -1197,22 +1197,22 @@ window.__ModuleLoader__.load({
             { key: 'tb-arch', style: { margin: '10px 0 0', flex: 'none' } },
             [
               h('div', { key: 'a', style: { fontSize: 12, color: T.secondary, lineHeight: '18px' } },
-                `${archivedSessions.length} 个已归档会话 · 共 ${fmtSize(archivedSessions.reduce((a, s) => a + (s.sizeBytes ?? 0), 0))}；删除后进入回收站，可还原或彻底删除。`),
+                `${archivedSessions.length} 個已歸檔工作階段 · 共 ${fmtSize(archivedSessions.reduce((a, s) => a + (s.sizeBytes ?? 0), 0))}；刪除後進入資源回收筒，可還原或永久刪除。`),
               h('div', { key: 'b', style: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))', lineHeight: '17px', marginTop: 2 } },
                 unarchiveSupported
-                  ? '点击行内「还原」或勾选后批量还原：会话立即回到侧栏原分组，无需重启。'
-                  : '当前 DSH 版本不支持在线解除归档；如需找回，见 README 的 unhide 步骤。'),
+                  ? '點選行內「還原」或勾選後批次還原：工作階段立即回到側邊欄原分組，無需重啟。'
+                  : '目前 DSH 版本不支援線上解除歸檔；如需找回，見 README 的 unhide 步驟。'),
               h('div', { key: 'c', style: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))', lineHeight: '17px', marginTop: 2 } },
-                '删除后会话保持归档隐藏，不会回到侧栏；归档标记在下次重启 DSH 时彻底清理，回收站还原则立即恢复显示。'),
+                '刪除後工作階段保持歸檔隱藏，不會回到側邊欄；歸檔標記在下次重啟 DSH 時永久清理，資源回收筒還原則立即恢復顯示。'),
             ],
           )
         }
         return null
       }
 
-      // ---------- 页面：头部区固定，仅列表滚动 ----------
-      // 顶部错误行只负责「已有数据时的刷新失败」；首次加载失败由页签主体里的
-      // 失败态（含重试）呈现，这里不再重复一遍。
+      // ---------- 頁面：頭部區固定，僅清單捲動 ----------
+      // 頂部錯誤行只負責「已有資料時的重新整理失敗」；首次載入失敗由分頁主體裡的
+      // 失敗態（含重試）呈現，這裡不再重複一遍。
       const activeError = tab === 'trash' ? trashError : listError
       const activeData = tab === 'trash' ? trash : list
       return h(
@@ -1224,14 +1224,14 @@ window.__ModuleLoader__.load({
               'div',
               { key: 'tabs', style: { display: 'inline-flex', gap: 2, padding: 2, background: T.layer1, border: `1px solid ${T.border}`, borderRadius: 8 } },
               [
-                tabBtn('archived', '归档会话', list ? archivedSessions.length : undefined),
-                tabBtn('all', '全部会话', list ? sessions.length : undefined),
-                tabBtn('trash', '回收站', trash ? trash.length : undefined),
+                tabBtn('archived', '歸檔工作階段', list ? archivedSessions.length : undefined),
+                tabBtn('all', '全部工作階段', list ? sessions.length : undefined),
+                tabBtn('trash', '資源回收筒', trash ? trash.length : undefined),
               ],
             ),
             h(
               'button',
-              { key: 'r', className: 'sd-btn', style: { ...smallBtn, marginLeft: 'auto' }, disabled: busy || (tab === 'trash' ? trashLoading : listLoading), title: '重新加载', onClick: () => (tab === 'trash' ? loadTrash() : loadList()) },
+              { key: 'r', className: 'sd-btn', style: { ...smallBtn, marginLeft: 'auto' }, disabled: busy || (tab === 'trash' ? trashLoading : listLoading), title: '重新載入', onClick: () => (tab === 'trash' ? loadTrash() : loadList()) },
               h('span', { className: (tab === 'trash' ? trashLoading : listLoading) || busy ? 'sd-spin' : undefined }, '↻'),
             ),
           ]),
@@ -1251,20 +1251,20 @@ window.__ModuleLoader__.load({
     }
 
     // =========================================================================
-    // 注册壳：恒定 hooks + 自有错误边界 + 官方导航图标槽
+    // 註冊殼：恆定 hooks + 自有錯誤邊界 + 官方導覽圖示槽
     // =========================================================================
 
-    /** 设置面板 nav 行的显示文本（与注册 label 一致）。 */
-    const NAV_LABEL = '归档会话'
+    /** 設定面板 nav 行的顯示文字（與註冊 label 一致）。 */
+    const NAV_LABEL = '歸檔工作階段'
 
     /**
-     * 设置面板导航行的垃圾桶图标（官方 settings.section.icon 槽）。
-     * 宿主按与 settings.section 贡献相同的 id 匹配，负责按钮、标签和装饰容器；
-     * 组件只收 size（像素），颜色走 currentColor，与同一排的宿主图标一致。
+     * 設定面板導覽行的垃圾桶圖示（官方 settings.section.icon 槽）。
+     * 宿主按與 settings.section 貢獻相同的 id 匹配，負責按鈕、標籤和裝飾容器；
+     * 元件只收 size（畫素），顏色走 currentColor，與同一排的宿主圖示一致。
      *
-     * 图形直接取自宿主内置图标 dsw-icon-trash-outline-medium（DSH 前端图标集，
-     * MIT License, Copyright (c) 2026 DeepSeek），这样与相邻的官方导航图标同宽
-     * 同重：viewBox 16、stroke 1.3、默认平头端点、5 段 path。
+     * 圖形直接取自宿主內建圖示 dsw-icon-trash-outline-medium（DSH 前端圖示集，
+     * MIT License, Copyright (c) 2026 DeepSeek），這樣與相鄰的官方導覽圖示同寬
+     * 同重：viewBox 16、stroke 1.3、預設平頭端點、5 段 path。
      */
     const TRASH_ICON_PATHS = [
       'M1.28149 3.88831H14.7187',
@@ -1281,7 +1281,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 渲染错误兜底：把「一片空白」变成可见的错误信息（SlotErrorBoundary 只渲染空 div）。 */
+    /** 渲染錯誤保底：把「一片空白」變成可見的錯誤資訊（SlotErrorBoundary 只渲染空 div）。 */
     class SectionErrorBoundary extends React.Component {
       constructor(props) {
         super(props)
@@ -1291,7 +1291,7 @@ window.__ModuleLoader__.load({
         return { error }
       }
       componentDidCatch(error) {
-        console.error('[dsh-session-delete] 设置页渲染失败:', error)
+        console.error('[dsh-session-delete] 設定頁渲染失敗:', error)
       }
       render() {
         if (this.state.error !== null) {
@@ -1299,7 +1299,7 @@ window.__ModuleLoader__.load({
             'div',
             { style: { fontSize: 13, color: T.err, lineHeight: '20px', padding: '12px 0' } },
             [
-              h('div', { key: 't', style: { fontWeight: 600 } }, '「归档会话」页渲染失败'),
+              h('div', { key: 't', style: { fontWeight: 600 } }, '「歸檔工作階段」頁渲染失敗'),
               h('div', { key: 'm', style: { color: T.secondary } }, String(this.state.error?.message ?? this.state.error)),
               h(
                 'button',
@@ -1309,7 +1309,7 @@ window.__ModuleLoader__.load({
                   style: { ...btnBase, marginTop: 8 },
                   onClick: () => this.setState({ error: null }),
                 },
-                '重试',
+                '重試',
               ),
             ],
           )
@@ -1319,9 +1319,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 注册进 settings.section 的组件：
-     * - 恒定调用 useSessions（不用条件式 hook，遵守 hooks 规则）；
-     * - 自有 ErrorBoundary 兜底渲染错误。
+     * 註冊進 settings.section 的元件：
+     * - 恆定呼叫 useSessions（不用條件式 hook，遵守 hooks 規則）；
+     * - 自有 ErrorBoundary 保底渲染錯誤。
      */
     function ArchiveSettingsSection(props) {
       const useSessionsHook = props?.useSessions ?? ((selector) => selector(undefined))
@@ -1329,7 +1329,7 @@ window.__ModuleLoader__.load({
       return h(SectionErrorBoundary, null, h(SettingsPage, { close: props?.close, currentId }))
     }
 
-    // ---------- 注册 ----------
+    // ---------- 註冊 ----------
     function apply(ctx) {
       workspacesService = ctx.workspaces
       clientCtx = ctx
@@ -1345,18 +1345,18 @@ window.__ModuleLoader__.load({
           ctx.slots.register({ name: 'settings.section', id: 'session-delete', order: 20, label: () => NAV_LABEL }, ArchiveSettingsSection),
         ),
       )
-      // 官方导航图标槽：id 与上面的 settings.section 贡献一致即生效（不匹配的 id
-      // 不渲染）。旧版 DSH 未声明该槽时 inject 的回调不会执行——回退为宿主默认
-      // 图标。不再用 MutationObserver 改宿主 DOM（监听整个 document.body、按按钮
-      // 文字打标：既随宿主改版失效，又在聊天流式渲染时持续触发）。
-      // 图标只是装饰：inject 在槽位已声明时会同步执行回调，所以放在主入口之后，
-      // 并把 register 包起来——它失败只是没有图标，绝不能让设置页入口消失。
+      // 官方導覽圖示槽：id 與上面的 settings.section 貢獻一致即生效（不匹配的 id
+      // 不渲染）。舊版 DSH 未宣告該槽時 inject 的回撥不會執行——回退為宿主預設
+      // 圖示。不再用 MutationObserver 改宿主 DOM（監聽整個 document.body、按按鈕
+      // 文字打標：既隨宿主改版失效，又在聊天串流渲染時持續觸發）。
+      // 圖示只是裝飾：inject 在槽位已宣告時會同步執行回撥，所以放在主入口之後，
+      // 並把 register 包起來——它失敗只是沒有圖示，絕不能讓設定頁入口消失。
       ctx.effect(() =>
         ctx.slots.inject('settings.section.icon', () => {
           try {
             return ctx.slots.register({ name: 'settings.section.icon', id: 'session-delete', order: 20 }, TrashIcon)
           } catch (error) {
-            console.warn('[dsh-session-delete] 导航图标注册失败，使用宿主默认图标', error)
+            console.warn('[dsh-session-delete] 導覽圖示註冊失敗，使用宿主預設圖示', error)
             return () => {}
           }
         }),
