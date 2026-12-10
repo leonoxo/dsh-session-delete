@@ -54,17 +54,18 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 
 ```yaml
 # 部署方在 profile 的 cordis.patch.yml 覆蓋本外掛 row 的 config 才掛指令。
-# 純 VPS 部署（無電腦端使用）的推薦組合——極簡：
+# 純 VPS 部署（無電腦端使用）的推薦組合——零指令無人值守：
 - insert:
     - id: session-delete
       name: dsh-session-delete
       config:
         telegram:
-          commands:
-            - cleanup   # 列了它，宿主半的未綁定掃描才同時啟用
-# 生命週期閉環：主題不要了 → bot 的 /topic delete → /cleanup 收荒。
-# /restore /purge /trash 属 admin 工具，Telegram 端不掛——需要時用 SSH 開
-# 隧道走回收筒網頁面板（解除歸檔/級聯/UI 一应俱全），或直接加進白名單復活。
+          autoCleanupDays: 14
+# 生命週期全自動：主題不要了 → bot 的 /topic delete（綁定即時解除）→
+# 存檔連續「失綁無人領」滿 14 天自動進回收筒（期間用 /sessions 綁回即續命、
+# 計時作廢）→ 再 14 天由 retention 永久清除。Telegram 端一條指令都不用掛；
+# /cleanup /restore /purge /trash 属 admin 工具，要用時加進 commands 白名單，
+# 或 SSH 開隧道走回收筒網頁面板。
 ```
 
 `commands` 可列 `cleanup`/`restore`/`purge`/`trash` 任意子集；沒列的指令不註冊（不進 bot 菜單與 `/help`）。主題＝生命週期根的模型下，四個指令對 Telegram 端用戶都屬多餘——本船隊現行姿態：VPS 三隻只掛 `cleanup`，本機零掛載。舊開關 `cleanupEnabled: true` 仍相容，等價 `commands: [cleanup]`。

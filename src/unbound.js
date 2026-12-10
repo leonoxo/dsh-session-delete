@@ -102,3 +102,30 @@ export function selectUnboundCandidates(headers, boundIds, isRunning = () => fal
   roots.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
   return roots
 }
+
+/**
+ * 自動收荒的排程純邏輯（宿主側每日 tick 呼叫；state 由呼叫端持久化）。
+ *
+ * 語義是「失綁無人領」的計時，而非存檔年齡：第一次被Seen 成候選的時刻記進
+ * firstSeen；連續當選滿 minAgeDays 天才入站（主題誤刪後有整整 minAgeDays
+ * 的無損領回窗——綁回 /sessions 即可，計時器隨候選身份消失自然作廢）。
+ *
+ * @param items      selectUnboundCandidates 的產出（含 id/memberIds）
+ * @param firstSeen  { [rootId]: firstSeenAtMs } 持久化狀態
+ * @returns {{ due: {id, memberIds}[], firstSeen: object, truncated: boolean }}
+ */
+export function planAutoCleanup({ items = [], firstSeen = {}, nowMs, minAgeDays, maxItems = 200 }) {
+  const minMs = minAgeDays * 86_400_000
+  const seen = {}
+  const due = []
+  for (const item of items) {
+    if (typeof item?.id !== 'string') continue
+    const first = typeof firstSeen[item.id] === 'number' ? firstSeen[item.id] : nowMs
+    seen[item.id] = first
+    if (nowMs - first >= minMs) due.push({ id: item.id, memberIds: item.memberIds ?? [item.id], firstSeenAt: first })
+  }
+  // 最久無人領的先收；單輪設上限當熔斷
+  due.sort((a, b) => a.firstSeenAt - b.firstSeenAt)
+  const truncated = due.length > maxItems
+  return { due: due.slice(0, maxItems).map(({ id, memberIds }) => ({ id, memberIds })), firstSeen: seen, truncated }
+}

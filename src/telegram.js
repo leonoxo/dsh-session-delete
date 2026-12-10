@@ -62,7 +62,7 @@ async function boundSessionId(telegramTopics, chatId, threadId) {
  * threads 值（All/私聊的綁定也在裡邊）。幽靈綁定（指向已消失 session）照收——
  * 篩選端只認盤上存在的 id，多給不會誤刪、少給才會。
  */
-async function allBoundSessionIds(telegramTopics) {
+export async function allBoundSessionIds(telegramTopics) {
   const ids = new Set()
   for (const t of telegramTopics.topics() ?? []) {
     if (typeof t?.sessionId === 'string') ids.add(t.sessionId)

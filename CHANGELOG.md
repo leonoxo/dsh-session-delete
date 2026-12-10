@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- **Auto sweep** (`config.telegram.autoCleanupDays = N`, off by default): a 6-hourly host-side tick moves conversations that have been *unclaimed* (unbound by every gate in `selectUnboundCandidates`) for N consecutive days into the trash. "Unclaimed since" is persisted in `trash/sessions/auto-unbound.json`, so an accidentally deleted topic keeps a full N-day lossless recovery window — rebind via `/sessions` and the timer silently expires. Per-run fuse caps at 200 roots; every sweep is audited (`action: auto-cleanup`). When neither the bot's state file nor its service is present the tick refuses to run (no binding table ⇒ no meaningful "unbound").
+- Fleet posture finalized: VPS deployments set only `autoCleanupDays: 14` and register **zero** Telegram commands — topic-as-lifecycle-root is fully unattended (`/topic delete` is the bot's own; everything downstream is timers). The four commands remain available as whitelist opt-ins or via the admin web panel.
+
 ## 0.9.0
 
 - Telegram commands are now an explicit whitelist: `config.telegram.commands: [cleanup|restore|purge|trash]`, **empty by default** — a deployment that configures nothing registers nothing on the bot (pure chat; deletion lives in the local web panel). Legacy `cleanupEnabled: true` still works and equals `commands: [cleanup]`.

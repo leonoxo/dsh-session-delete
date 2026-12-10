@@ -62,8 +62,8 @@
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { registerTelegramBridge } from './telegram.js'
-import { selectUnboundCandidates } from './unbound.js'
+import { registerTelegramBridge, allBoundSessionIds } from './telegram.js'
+import { selectUnboundCandidates, planAutoCleanup } from './unbound.js'
 
 export const name = 'session-delete'
 export const inject = ['webServer', 'sessionPersistence', 'workspaceRegistry', 'agents']
@@ -1371,6 +1371,75 @@ export function apply(ctx, config) {
     if (typeof telegramTopics?.extend === 'function') {
       ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps, enabled: telegramCommands }))
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // 自動收荒（config.telegram.autoCleanupDays = N 時啟用，預設 off）：
+  // 每 6 小時 tick 一次——「未綁定且連續失綁滿 N 天」的存檔自動進回收筒
+  // （L2 定时器再过 14 天才真刪；計時狀態存 trash/sessions/auto-unbound.json）。
+  // 誤刪主題的領回窗完整保留：計時隨候選身份作廢，綁回 /sessions 即續命。
+  // -------------------------------------------------------------------------
+  const autoCleanupDays = Number(telegramConfig.autoCleanupDays)
+  if (Number.isFinite(autoCleanupDays) && autoCleanupDays > 0) {
+    ctx.effect(() => {
+      let busy = false
+      const tick = async () => {
+        if (busy) return
+        busy = true
+        try {
+          const home = await dshHome()
+          const tt = typeof ctx.get('telegramTopics')?.topics === 'function' ? ctx.get('telegramTopics') : null
+          let stateReadable = true
+          try {
+            await readFile(join(home, 'telegram', 'state.json'), 'utf8')
+          } catch {
+            stateReadable = false
+          }
+          // 沒有 telegram 部署痕跡就不收荒——本功能的前提是「主題是生命週期的根」，
+          // 缺綁定表時 candidate 集合會退化成一無所有時的「全是垃圾」，太危險。
+          if (!stateReadable && tt === null) return
+          const bound = await allBoundSessionIds(tt ?? { topics: () => [] })
+          const result = await listUnboundSessions(bound)
+          const root = await trashRoot()
+          await mkdir(root, { recursive: true })
+          const stateFile = join(root, 'auto-unbound.json')
+          let firstSeen = {}
+          try {
+            const parsed = JSON.parse(await readFile(stateFile, 'utf8'))
+            if (parsed && typeof parsed === 'object') firstSeen = parsed
+          } catch {
+            /* 首輪或損壞：從零計時 */
+          }
+          const plan = planAutoCleanup({ items: result.items, firstSeen, nowMs: Date.now(), minAgeDays: autoCleanupDays })
+          await writeFile(stateFile, JSON.stringify(plan.firstSeen))
+          if (plan.due.length === 0) return
+          let trashed = 0
+          const swept = []
+          for (const d of plan.due) {
+            try {
+              await deleteSession(d.id)
+              trashed += 1
+              swept.push(d.id)
+            } catch {
+              /* 執行中/消失：留待下輪 */
+            }
+          }
+          for (const id of swept) delete plan.firstSeen[id]
+          await writeFile(stateFile, JSON.stringify(plan.firstSeen))
+          await audit('auto-cleanup', { days: autoCleanupDays, count: trashed, truncated: plan.truncated, ids: swept })
+        } catch {
+          /* 單輪失敗靜默，下輪再試 */
+        } finally {
+          busy = false
+        }
+      }
+      const timer = setInterval(() => { void tick() }, 6 * 3_600_000)
+      const kickoff = setTimeout(() => { void tick() }, 5 * 60_000)
+      return () => {
+        clearInterval(timer)
+        clearTimeout(kickoff)
+      }
+    })
   }
 
   // 宿主重啟時 reconcile 一次歷史歸檔 ghost（fire-and-forget）。
