@@ -176,8 +176,8 @@ export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.n
     }
     setPending(chatId, threadId, { action: 'trash', sessionId })
     await reply(tr(language,
-      '⚠️ 將把此主題的對話（含連帶子會話）移入資源回收筒，可復原。\n發送 /trash confirm 確認（60 秒內有效）。',
-      '⚠️ This will move the topic conversation (and its child sessions) to the trash. Restorable.\nSend /trash confirm within 60s.'))
+      '⚠️ 將把此主題的對話（也就是你正在進行的這個，含連帶子會話）移入資源回收筒，可復原；正在執行中的任務會被擋下。\n發送 /trash confirm 確認（60 秒內有效）。',
+      '⚠️ This will move the topic conversation (the very one you are typing in, child sessions included) to the trash. Restorable; a running task is refused.\nSend /trash confirm within 60s.'))
   }
 
   // -------------------------------------------------------------------------
