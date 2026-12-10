@@ -63,6 +63,7 @@ import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } fro
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { registerTelegramBridge } from './telegram.js'
+import { selectUnboundCandidates } from './unbound.js'
 
 export const name = 'session-delete'
 export const inject = ['webServer', 'sessionPersistence', 'workspaceRegistry', 'agents']
@@ -175,7 +176,12 @@ function encodeEntrySegment(raw) {
 // 外掛本體
 // ---------------------------------------------------------------------------
 
-export function apply(ctx) {
+export function apply(ctx, config) {
+  // /cleanup（清理未綁定）開關：預設 off，由部署方在 patch row 显式開
+  //   config: { telegram: { cleanupEnabled: true } }
+  // 定位：純 VPS（dsh + telegram bot、無電腦端）才適合——本機部署裡
+  // 「沒綁 telegram」不等於「沒人用」（網頁/GUI 的 session 永遠未綁定）。
+  const cleanupEnabled = config?.telegram?.cleanupEnabled === true
   /** 快取的 DSH home（trash 根的父目錄）。 */
   let cachedHome = null
 
@@ -1305,12 +1311,50 @@ export function apply(ctx) {
   )
 
   // -------------------------------------------------------------------------
+  // /cleanup 支撐：列出「未綁定且可安全級聯入站」的根候選（純 VPS 部署專用；
+  // 篩選血緣/執行閘在 src/unbound.js 純函式，這裡只補標題與體積）。
+  // -------------------------------------------------------------------------
+  async function listUnboundSessions(boundIds) {
+    const { headers, byId } = await inventory()
+    const picked = selectUnboundCandidates(headers, boundIds, (id) => agentState(id).running)
+    const titles = await titlesFor(picked.map((p) => p.id))
+    const items = []
+    for (const p of picked) {
+      let bytes = 0
+      for (const memberId of p.memberIds) {
+        const header = byId.get(memberId)
+        if (header === undefined) continue
+        try {
+          const location = ctx.sessionPersistence.locate(header)
+          if (location && typeof location.path === 'string') bytes += await dirSize(resolve(dirname(location.path)))
+        } catch {
+          /* 體積估算失敗不阻斷清理 */
+        }
+      }
+      items.push({
+        id: p.id,
+        title: titles.get(p.id) ?? null,
+        createdAt: p.createdAt ?? null,
+        memberCount: p.memberIds.length,
+        childCount: p.childCount,
+        sizeBytes: bytes,
+      })
+    }
+    return {
+      items,
+      totalCount: items.reduce((n, i) => n + i.memberCount, 0),
+      totalBytes: items.reduce((n, i) => n + i.sizeBytes, 0),
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Telegram 橋接（選配）：同 profile 掛了 @soffits/dsh-telegram-bot 時，
   // 往 bot 的指令表加 /trash /restore /purge（src/telegram.js）。
   // 沿用 bot 自己的雙軌慣例：新宿主走 ctx.inject（服務何時就緒何時掛），
   // 舊宿主回退 ctx.get + effect（apply 時已就緒才掛）。
   // -------------------------------------------------------------------------
   const telegramOps = { deleteSession, listTrash, restoreSession, purge }
+  if (cleanupEnabled) telegramOps.listUnbound = listUnboundSessions
   if (typeof ctx.inject === 'function') {
     ctx.inject(['telegramTopics'], (scoped) => {
       registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps })

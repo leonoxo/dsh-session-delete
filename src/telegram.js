@@ -57,6 +57,28 @@ async function boundSessionId(telegramTopics, chatId, threadId) {
   return undefined
 }
 
+/**
+ * 全部綁定值（/cleanup 血緣閘的輸入）：topics() 的公開對账＋state.json 的所有
+ * threads 值（All/私聊的綁定也在裡邊）。幽靈綁定（指向已消失 session）照收——
+ * 篩選端只認盤上存在的 id，多給不會誤刪、少給才會。
+ */
+async function allBoundSessionIds(telegramTopics) {
+  const ids = new Set()
+  for (const t of telegramTopics.topics() ?? []) {
+    if (typeof t?.sessionId === 'string') ids.add(t.sessionId)
+  }
+  try {
+    const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+    const state = JSON.parse(await readFile(join(home, 'telegram', 'state.json'), 'utf8'))
+    for (const value of Object.values(state?.threads ?? {})) {
+      if (typeof value === 'string') ids.add(value)
+    }
+  } catch {
+    /* 狀態檔缺失或損壞：只剩 topics() 的視野，可能少認 All/私聊綁定 */
+  }
+  return ids
+}
+
 export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.now() }) {
   /** 待確認表：`${chatId}:${threadId}` -> { action, sessionId?, entry?, all?, label?, until } */
   const pending = new Map()
@@ -277,6 +299,71 @@ export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.n
       `⚠️ Permanently deletes "${item.title ?? item.id}"${children.length > 0 ? ` and ${children.length} cascaded item(s)` : ''}. Irreversible!\nSend /purge confirm within 60s.`))
   }
 
+  // -------------------------------------------------------------------------
+  // /cleanup —— 清理未綁定對話（僅在宿主開啟 telegram.cleanupEnabled 時註冊；
+  // 定位是純 VPS 部署。資格判定見 src/unbound.js，這裡只做預覽與兩段式確認）
+  // -------------------------------------------------------------------------
+
+  async function runCleanup(args, context) {
+    const { chatId, threadId, language, reply } = context
+    const first = (args[0] ?? '').toLowerCase().trim()
+    if (first === 'confirm') {
+      const record = takePending(chatId, threadId)
+      if (record === undefined || record.action !== 'cleanup') {
+        await reply(tr(language, '沒有待確認的清理。請先發送 /cleanup 看預覽。', 'Nothing to confirm. Send /cleanup to preview first.'))
+        return
+      }
+      let deleted = 0
+      let skippedRunning = 0
+      let failed = 0
+      for (const id of record.ids ?? []) {
+        try {
+          const result = await ops.deleteSession(id)
+          deleted += 1 + (result?.cascade?.deleted?.length ?? 0)
+          skippedRunning += result?.cascade?.skippedRunning?.length ?? 0
+        } catch (error) {
+          if (error?.code === 'RUNNING') skippedRunning += 1
+          else if (error?.code === 'NOT_FOUND') { /* 已被清掉：跳過不算失敗 */ }
+          else failed += 1
+        }
+      }
+      let text = tr(language,
+        `✅ 清理完成：${deleted} 個對話（含連帶）已移入資源回收筒，14 天內可用 /restore 還原。`,
+        `✅ Cleanup done: ${deleted} conversation(s) (cascade included) moved to the trash; /restore works for 14 days.`)
+      if (skippedRunning > 0) text += '\n' + tr(language, `⏳ ${skippedRunning} 個正在執行中被跳過（可 /stop 後再跑一次 /cleanup）。`, `⏳ ${skippedRunning} running conversation(s) were skipped (/stop, then /cleanup again).`)
+      if (failed > 0) text += '\n' + tr(language, `⚠️ ${failed} 個失敗（詳細見宿主審計）。`, `⚠️ ${failed} failed (see host audit).`)
+      await reply(text)
+      return
+    }
+    if (first !== '') {
+      await reply(tr(language, '用法：/cleanup 看預覽，/cleanup confirm 執行。', 'Usage: /cleanup to preview, /cleanup confirm to run.'))
+      return
+    }
+    const bound = await allBoundSessionIds(telegramTopics)
+    const result = await ops.listUnbound(bound)
+    const items = result?.items ?? []
+    if (items.length === 0) {
+      await reply(tr(language,
+        '🧹 目前沒有可清理的對話——磁碟上的存檔不是沒幾個，就是正被主題綁定或正在執行。',
+        '🧹 Nothing to clean up — every stored conversation is bound to a topic or still running.'))
+      return
+    }
+    const totalCount = result.totalCount ?? items.length
+    const nowMs = now()
+    const lines = items.slice(0, LIST_LIMIT).map((item, index) => {
+      const title = (item.title ?? item.id).replace(/\s+/g, ' ').slice(0, 48)
+      const age = typeof item.createdAt === 'number' ? `，${Math.max(0, Math.floor((nowMs - item.createdAt) / 86_400_000))} 天前` : ''
+      const kids = item.childCount > 0 ? `含連帶 ${item.childCount}` : ''
+      const size = item.sizeBytes > 0 ? ` ${fmtBytes(item.sizeBytes)}` : ''
+      return `${index + 1}. ${title}${age}${kids ? `，${kids}` : ''}${size}`
+    })
+    if (items.length > LIST_LIMIT) lines.push(`…（共 ${items.length} 組）`)
+    setPending(chatId, threadId, { action: 'cleanup', ids: items.map((i) => i.id), count: totalCount })
+    await reply(tr(language,
+      `🧹 發現 ${items.length} 組未綁定對話（共 ${totalCount} 個存檔，約 ${fmtBytes(result.totalBytes ?? 0)}）：\n${lines.join('\n')}\n發送 /cleanup confirm 將全部移入資源回收筒（60 秒內有效，14 天內可還原）。`,
+      `🧹 Found ${items.length} unbound conversation group(s) (${totalCount} stored, ~${fmtBytes(result.totalBytes ?? 0)}):\n${lines.join('\n')}\nSend /cleanup confirm to move all to the trash (60s window, restorable for 14 days).`))
+  }
+
   const commands = [
     {
       command: 'trash',
@@ -294,6 +381,14 @@ export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.n
       run: runPurge,
     },
   ]
+  // /cleanup 只在宿主顯式開啟時出現（指令表一出現就會進 bot 菜單與 /help）。
+  if (typeof ops.listUnbound === 'function') {
+    commands.push({
+      command: 'cleanup',
+      description: { zh: '清理未綁定主題的對話（進回收筒）', en: 'Clean up unbound conversations (to trash)', ru: 'Clean up unbound conversations (to trash)' },
+      run: runCleanup,
+    })
+  }
 
   return telegramTopics.extend({ name: 'session-delete', commands })
 }

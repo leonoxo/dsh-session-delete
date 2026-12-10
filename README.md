@@ -41,13 +41,26 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 9. **最近活動時間**（v0.6.1）：取工作階段日誌檔案的 mtime。此前取的是目錄 mtime——日誌是原地追加，目錄時間只在新增/刪除檔案時才變，長期使用的工作階段會被排到末尾、落進「30 天未動」篩選
 10. **介面放行**（v0.6.1）：外掛路由與官方 `/api` 走同一套 Host/Origin 驗證和瀏覽器認證（沿用 DSH 的 `connection.requestRejection`），防 DNS rebinding。因此 `curl` 等不帶登入 Cookie 的請求會得到 401：請透過 `dsh web` 列印的位址存取；用非本機位址的網域存取時，需將它加入 `trustedHosts`（與官方 `/api` 的要求相同）
 
-**Telegram 指令**（v0.7.0，選配）：同 profile 安裝了 [@soffits/dsh-telegram-bot](https://www.npmjs.com/package/@soffits/dsh-telegram-bot) 時，外掛透過其官方 `telegramTopics.extend()` 擴充 API 自動註冊三個指令（不改造 bot、升級 bot 不受影響；指令自動進 bot 的指令選單與 `/help`）：
+**Telegram 指令**（v0.7.0，選配）：同 profile 安裝了 [@soffits/dsh-telegram-bot](https://www.npmjs.com/package/@soffits/dsh-telegram-bot) 時，外掛透過其官方 `telegramTopics.extend()` 擴充 API 自動註冊三個指令（不改造 bot、升級 bot 不受影響；指令自動進 bot 的指令選單與 `/help`；第四個 `/cleanup` 需顯式開關）：
 
 | 指令 | 行為 |
 |---|---|
 | `/trash` → `/trash confirm` | 把**此主題绑定的對話**移入資源回收筒（走同一條歸檔/級聯/審計流水線）；執行中的對話會被擋下並提示先 `/stop`；確認有效於原 session，期間 `/new` 過則自動取消。完成後發 `/new` 開新對話 |
 | `/restore` → `/restore <n>` | 列出回收筒根項目編號清單（連帶子項不佔編號）；按編號還原，連帶子項一併歸位 |
 | `/purge <n\|all>` → `/purge confirm` | 永久刪除該根**及其連帶子項**，兩段式確認（WebUI 的單項 purge 語意不變） |
+| `/cleanup` → `/cleanup confirm` | **（v0.8.0，預設關閉）**批次清理「未綁定主題」的對話：預覽清單（標題/年齡/級聯/體積）→ 確認後級聯進回收筒。資格四重閘：不在任何主題綁定表（含 All/私聊）、非綁定對話的血緣親屬、非執行中（執行中者連坐其子代理）、預覽人工過目。**只適用純 VPS 部署**——本機（電腦也在用 DSH）上「沒綁 telegram」不等於「沒人用」，預設別開 |
+
+`/cleanup` 開關（預設 off，本機部署天然沒有此指令）：
+
+```yaml
+# 部署方在 profile 的 cordis.patch.yml 覆蓋本外掛 row 的 config 才啟用
+- insert:
+    - id: session-delete
+      name: dsh-session-delete
+      config:
+        telegram:
+          cleanupEnabled: true
+```
 
 確認採文字兩段式（沿用 bot 自身 `/topic wipe confirm` 的慣例），每主題各自記帳、60 秒過期。私聊與 All 主體的綁定透過 bot 持久化狀態檔唯讀解析（其 `topics()` 服務按設計只暴露論壇主題）。權限繼承 bot 的 `allowedUsers` 白名單——白名單外的人發指令根本到不了外掛。
 

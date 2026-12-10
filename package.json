@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-delete",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Real session deletion for DeepSeek Harness: settings-page manager with trash & restore, archived-session cleanup, and batch delete",
   "type": "module",
   "license": "Apache-2.0",
@@ -30,7 +30,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node test/smoke.mjs && node test/render.mjs && node test/telegram-smoke.mjs"
+    "test": "node test/smoke.mjs && node test/render.mjs && node test/unbound-test.mjs && node test/telegram-smoke.mjs"
   },
   "dsh": {
     "bundle": {

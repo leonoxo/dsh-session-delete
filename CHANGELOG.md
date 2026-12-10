@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- `/cleanup` → `/cleanup confirm` (Telegram, **opt-in, off by default**): batch-cleans conversations that no Telegram topic is bound to. Preview first (title / age / cascade count / size, oldest first), then a 60-second text confirmation; deletions reuse the same trash → cascade → audit pipeline.
+- Eligibility gates live in the new pure module `src/unbound.js`: a conversation is offered only when it is (1) not in the binding table — bot `topics()` plus every `threads` value from the bot's persisted state file, All/private threads included; (2) not a blood relative of a bound conversation — descendants (transitive) of bound sessions are untouchable, and candidates nested under another candidate fold into the parent's cascade; (3) not running — running sessions and all their descendants are jointly protected; a throwing liveness probe counts as running; (4) eyeballed by a human in the preview. Dirty cyclic parent chains collapse to nothing and are skipped.
+- Rationale for the default-off switch: this is only safe on pure VPS deployments (dsh + Telegram bot, nobody using the same DSH from a computer). On a desktop host, "not bound to Telegram" does not mean "unused" — GUI sessions are never bound. Enable per deployment via row config `telegram: { cleanupEnabled: true }`; when off, the command is not registered at all, so it never appears in the bot's menu or `/help`.
+- `/trash` confirmation prompt now states explicitly that the deletion targets the very conversation you are typing in, and that running tasks are refused (prompted to `/stop`).
+- Tests: `test/unbound-test.mjs` for the pure gates; `telegram-smoke` extended with `/cleanup` preview/cascade/binding-protection E2E and a registration-gate assertion (command absent when disabled).
+
 ## 0.7.0
 
 - Telegram bridge (optional): when the same profile runs `@soffits/dsh-telegram-bot`, the plugin now registers three slash commands on it through the official `telegramTopics.extend()` extension API — no fork, no source patch, the bot's own command menu and `/help` pick them up automatically:

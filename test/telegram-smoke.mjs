@@ -116,7 +116,7 @@ telegramTopicsRef = run.host.provided.telegramTopics
 assert.ok(typeof telegramTopicsRef?.extend === 'function', 'bot 必須提供 telegramTopics.extend')
 
 const { apply } = await import('../src/index.js')
-apply(ctx)
+apply(ctx, { telegram: { cleanupEnabled: true } })
 
 // ---- 小工具 ----
 const sentTexts = () => run.telegram.calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.body?.text ?? ''))
@@ -149,22 +149,22 @@ const sessionDirExists = (id) => existsSync(dirname(locate({ id, cwd: CWD }).pat
 await createSession(ROOT_ID, CWD)
 await createSession(KID_ID, CWD, { parentSession: ROOT_ID, delegationDepth: 1 })
 
-// ---- 指令選單應含三個新指令（bot 自動發佈 extensions 指令；debounce 後才發） ----
+// ---- 指令選單應含四個新指令（bot 自動發佈 extensions 指令；debounce 後才發） ----
 {
   const deadline = Date.now() + 10000
   let published = null
   while (Date.now() < deadline && published === null) {
     const call = run.telegram.calls.find(
-      (c) => c.method === 'setMyCommands' && JSON.stringify(c.body?.commands ?? []).includes('trash'),
+      (c) => c.method === 'setMyCommands' && JSON.stringify(c.body?.commands ?? []).includes('cleanup'),
     )
     if (call !== undefined) published = call
     else await wait(100)
   }
-  assert.ok(published !== null, 'setMyCommands 應包含 /trash（find: ' + JSON.stringify(run.telegram.calls.map((c) => c.method)) + '）')
+  assert.ok(published !== null, 'setMyCommands 應包含 /cleanup（find: ' + JSON.stringify(run.telegram.calls.map((c) => c.method)) + '）')
   const names = published.body.commands.map((c) => c.command)
-  for (const name of ['trash', 'restore', 'purge']) assert.ok(names.includes(name), `選單缺 /${name}`)
+  for (const name of ['trash', 'restore', 'purge', 'cleanup']) assert.ok(names.includes(name), `選單缺 /${name}`)
 }
-console.log('ok: 指令選單含 /trash /restore /purge')
+console.log('ok: 指令選單含 /trash /restore /purge /cleanup')
 
 // ---- /trash：未確認不動刀 ----
 await send('/trash', 'trash confirm')
@@ -212,10 +212,47 @@ await send('/purge confirm', '已永久清除 2')
 assert.equal(await trashEntries().then((e) => e.length), 0)
 console.log('ok: /purge 級聯永久清除（根+子共 2）')
 
+// ---- /cleanup：預覽只列未綁定血緣；confirm 級聯入站；綁定者一根毛都不動 ----
+await createSession(ROOT_ID, CWD) // 重新落盤，threads 100:0 的綁定仍在 state.json
+const UNB_ID = 'session-uno00000000000000000000000000'
+const UNBK_ID = 'session-unb1000000000000000000000000'
+await createSession(UNB_ID, CWD)
+await createSession(UNBK_ID, CWD, { parentSession: UNB_ID, delegationDepth: 1 })
+const preview = await send('/cleanup', '/cleanup confirm')
+assert.ok(preview.includes('發現 1 組'), `預覽應只有 1 組候選，實得：${preview}`)
+assert.ok(preview.includes('uno0'), '預覽應列出未綁定候選')
+assert.ok(preview.includes('含連帶 1'), '預覽應預告級聯數')
+assert.ok(!preview.includes('fixe'), '預覽絕不出現被綁定對話')
+await send('/cleanup confirm', '清理完成')
+assert.ok(!sessionDirExists(UNB_ID) && !sessionDirExists(UNBK_ID), '未綁定根+子應級聯入站')
+assert.ok(sessionDirExists(ROOT_ID), '被綁定對話不得被動到')
+// 清掉已入站者的樁 header（真環境由磁碟說話；樁的 list() 不會自己消失）
+for (let i = headers.length - 1; i >= 0; i--) {
+  if (headers[i].id === UNB_ID || headers[i].id === UNBK_ID) headers.splice(i, 1)
+}
+await send('/cleanup', '沒有可清理')
+// 收掉 /cleanup 遺留的回收筒，讓後面邊界測試回到乾淨基線
+await send('/purge all', '不可復原')
+await send('/purge confirm', '已永久清除 2')
+console.log('ok: /cleanup 預覽/級聯/血緣保護')
+
 // ---- 空回收筒與無待確認的確認 ----
 await send('/restore', '空的')
 await send('/purge confirm', '沒有待確認')
 console.log('ok: 邊界回覆')
+
+// ---- /cleanup 註冊閘：開關未開 → 指令根本不存在（蝦咪等本機部署的保證） ----
+{
+  const { registerTelegramBridge } = await import('../src/telegram.js')
+  const caps = []
+  const fakeTopics = { extend: (def) => { caps.push(def); return { dispose() {} } }, topics: () => [] }
+  const baseOps = { deleteSession: async () => ({}), listTrash: async () => [], restoreSession: async () => ({}), purge: async () => ({}) }
+  registerTelegramBridge({ telegramTopics: fakeTopics, ops: baseOps })
+  registerTelegramBridge({ telegramTopics: fakeTopics, ops: { ...baseOps, listUnbound: async () => ({ items: [] }) } })
+  assert.ok(!caps[0].commands.some((c) => c.command === 'cleanup'), '未開 cleanupEnabled 不得註冊 /cleanup')
+  assert.ok(caps[1].commands.some((c) => c.command === 'cleanup'), '開 cleanupEnabled 應註冊 /cleanup')
+}
+console.log('ok: /cleanup 註冊受開關控制')
 
 run.stop()
 console.log('\ntelegram-smoke: 全部通過 ✅')
