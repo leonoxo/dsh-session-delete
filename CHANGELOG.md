@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 — BREAKING: Telegram command layer removed
+
+- `/trash`, `/restore`, `/purge`, `/cleanup` are gone together with `src/telegram.js`, the `commands` whitelist and the legacy `cleanupEnabled` switch. Rationale: with topic-as-lifecycle-root, the user-facing surface reduces to the bot's own `/topic delete` (discard) and `/sessions` (reclaim) — everything else is the auto sweep and the admin web panel. Old config keys are now ignored.
+- Auto sweep (`autoCleanupDays`, unchanged) now reads the bot's binding table (`telegram/state.json` threads) directly instead of the removed bridge service; deployments without a state file still refuse to sweep.
+- Host-side capabilities (archive/cascade/trash/restore/purge/audit, web panel) are untouched — the removed commands were only thin Telegram shells over them.
+
 ## 0.10.0
 
 - **Auto sweep** (`config.telegram.autoCleanupDays = N`, off by default): a 6-hourly host-side tick moves conversations that have been *unclaimed* (unbound by every gate in `selectUnboundCandidates`) for N consecutive days into the trash. "Unclaimed since" is persisted in `trash/sessions/auto-unbound.json`, so an accidentally deleted topic keeps a full N-day lossless recovery window — rebind via `/sessions` and the timer silently expires. Per-run fuse caps at 200 roots; every sweep is audited (`action: auto-cleanup`). When neither the bot's state file nor its service is present the tick refuses to run (no binding table ⇒ no meaningful "unbound").

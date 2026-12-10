@@ -62,7 +62,6 @@
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { registerTelegramBridge, allBoundSessionIds } from './telegram.js'
 import { selectUnboundCandidates, planAutoCleanup } from './unbound.js'
 
 export const name = 'session-delete'
@@ -177,18 +176,7 @@ function encodeEntrySegment(raw) {
 // ---------------------------------------------------------------------------
 
 export function apply(ctx, config) {
-  // Telegram 指令白名單：config.telegram.commands = ["cleanup","restore","purge","trash"] 的子集，
-  // 預設全關——本機部署（電腦上有 web 面板）零掛載；純 VPS 部署按需要列。
-  // 舊開關 cleanupEnabled: true 仍相容，等價 commands: ["cleanup"]。
   const telegramConfig = config?.telegram ?? {}
-  let telegramCommands
-  if (Array.isArray(telegramConfig.commands)) {
-    telegramCommands = telegramConfig.commands.filter((name) => typeof name === 'string')
-  } else if (telegramConfig.cleanupEnabled === true) {
-    telegramCommands = ['cleanup']
-  } else {
-    telegramCommands = []
-  }
   /** 快取的 DSH home（trash 根的父目錄）。 */
   let cachedHome = null
 
@@ -1355,31 +1343,9 @@ export function apply(ctx, config) {
   }
 
   // -------------------------------------------------------------------------
-  // Telegram 橋接（選配）：同 profile 掛了 @soffits/dsh-telegram-bot 時，
-  // 往 bot 的指令表加 /trash /restore /purge（src/telegram.js）。
-  // 沿用 bot 自己的雙軌慣例：新宿主走 ctx.inject（服務何時就緒何時掛），
-  // 舊宿主回退 ctx.get + effect（apply 時已就緒才掛）。
-  // -------------------------------------------------------------------------
-  let telegramTopicsLive = null
-  const telegramOps = { deleteSession, listTrash, restoreSession, purge }
-  if (telegramCommands.includes('cleanup')) telegramOps.listUnbound = listUnboundSessions
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['telegramTopics'], (scoped) => {
-      telegramTopicsLive = scoped.telegramTopics
-      registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps, enabled: telegramCommands })
-    })
-  } else {
-    const telegramTopics = ctx.get('telegramTopics')
-    if (typeof telegramTopics?.extend === 'function') {
-      telegramTopicsLive = telegramTopics
-      ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps, enabled: telegramCommands }))
-    }
-  }
-
-  // -------------------------------------------------------------------------
   // 自動收荒（config.telegram.autoCleanupDays = N 時啟用，預設 off）：
   // 每 6 小時 tick 一次——「未綁定且連續失綁滿 N 天」的存檔自動進回收筒
-  // （L2 定时器再过 14 天才真刪；計時狀態存 trash/sessions/auto-unbound.json）。
+  // （回收筒再滿部署側 retention 的天數才物理抹除；計時狀態存 trash/sessions/auto-unbound.json）。
   // 誤刪主題的領回窗完整保留：計時隨候選身份作廢，綁回 /sessions 即續命。
   // -------------------------------------------------------------------------
   const autoCleanupDays = Number(telegramConfig.autoCleanupDays)
@@ -1391,27 +1357,16 @@ export function apply(ctx, config) {
         busy = true
         try {
           const home = await dshHome()
-          // 嚴格宿主的 ctx.get 對未宣告服務會拋——橋接 inject 就緒的引用優先，
-          // ctx.get 只做 best-effort 兜底。
-          let tt = typeof telegramTopicsLive?.topics === 'function' ? telegramTopicsLive : null
-          if (tt === null) {
-            try {
-              const got = ctx.get('telegramTopics')
-              if (typeof got?.topics === 'function') tt = got
-            } catch {
-              /* 未宣告就取不到：還有 state.json 路 */
-            }
-          }
-          let stateReadable = true
+          // 直讀 bot 的綁定表；沒有 telegram 部署痕跡就不收荒——本功能的
+          // 前提是「主題是生命週期的根」，缺綁定表時 candidate 集合會退化
+          // 成「全是垃圾」，太危險。幽靈綁定（客戶端手刪）按設計屬受保護。
+          let state
           try {
-            await readFile(join(home, 'telegram', 'state.json'), 'utf8')
+            state = JSON.parse(await readFile(join(home, 'telegram', 'state.json'), 'utf8'))
           } catch {
-            stateReadable = false
+            return
           }
-          // 沒有 telegram 部署痕跡就不收荒——本功能的前提是「主題是生命週期的根」，
-          // 缺綁定表時 candidate 集合會退化成一無所有時的「全是垃圾」，太危險。
-          if (!stateReadable && tt === null) return
-          const bound = await allBoundSessionIds(tt ?? { topics: () => [] })
+          const bound = new Set(Object.values(state?.threads ?? {}).filter((v) => typeof v === 'string'))
           const result = await listUnboundSessions(bound)
           const root = await trashRoot()
           await mkdir(root, { recursive: true })

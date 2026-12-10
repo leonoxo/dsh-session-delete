@@ -17,7 +17,7 @@ REF="${1:-upstream/main}"
 FILES=(src README.md test package.json)
 # 本 fork 自有、上游不存在的重要檔案：上游蓋回工作區後一律用 HEAD 還原，
 # 免得 refresh 一步就把 fork 功能淹掉（v0.7.0 Telegram 橋接等）。
-FORK_FILES=(src/telegram.js src/unbound.js test/telegram-smoke.mjs test/unbound-test.mjs README.md CHANGELOG.md package.json)
+FORK_FILES=(src/unbound.js test/unbound-test.mjs README.md CHANGELOG.md package.json)
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 
