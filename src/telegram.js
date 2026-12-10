@@ -79,7 +79,7 @@ async function allBoundSessionIds(telegramTopics) {
   return ids
 }
 
-export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.now() }) {
+export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.now(), enabled }) {
   /** 待確認表：`${chatId}:${threadId}` -> { action, sessionId?, entry?, all?, label?, until } */
   const pending = new Map()
 
@@ -380,15 +380,17 @@ export function registerTelegramBridge({ telegramTopics, ops, now = () => Date.n
       description: { zh: '永久清除資源回收筒項目', en: 'Permanently purge trash items', ru: 'Permanently purge trash items' },
       run: runPurge,
     },
-  ]
-  // /cleanup 只在宿主顯式開啟時出現（指令表一出現就會進 bot 菜單與 /help）。
-  if (typeof ops.listUnbound === 'function') {
-    commands.push({
+    {
       command: 'cleanup',
       description: { zh: '清理未綁定主題的對話（進回收筒）', en: 'Clean up unbound conversations (to trash)', ru: 'Clean up unbound conversations (to trash)' },
       run: runCleanup,
-    })
-  }
-
-  return telegramTopics.extend({ name: 'session-delete', commands })
+    },
+  ]
+  // 指令白名單（config.telegram.commands，預設全關）：只有列出的指令會註冊，
+  // 一個都沒列就不碰 bot 的擴展點——本機部署（有 web 面板）天然零掛載。
+  // /cleanup 額外要求宿主側提供 ops.listUnbound（同一開關的宿主半截）。
+  const allow = new Set(Array.isArray(enabled) ? enabled : [])
+  const live = commands.filter((c) => allow.has(c.command) && (c.command !== 'cleanup' || typeof ops.listUnbound === 'function'))
+  if (live.length === 0) return { dispose() {} }
+  return telegramTopics.extend({ name: 'session-delete', commands: live })
 }

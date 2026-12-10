@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- Telegram commands are now an explicit whitelist: `config.telegram.commands: [cleanup|restore|purge|trash]`, **empty by default** — a deployment that configures nothing registers nothing on the bot (pure chat; deletion lives in the local web panel). Legacy `cleanupEnabled: true` still works and equals `commands: [cleanup]`.
+- Rationale (topic-as-lifecycle-root model): whole-topic disposal goes through the bot's own `/topic delete`, which drops the binding immediately, after which `/cleanup` sweeps the storage; per-topic `/trash` was redundant on VPS deployments and is off unless whitelisted. Listing `cleanup` also arms the host-side unbound scanner; `cleanup` registers only when that half is actually available.
+- Fleet posture: VPS bots run `[cleanup, restore, purge]`; desktop/local installs register nothing.
+- Tests: registration-gate assertions rewritten for the whitelist (zero-config registers nothing; VPS combo registers exactly three).
+
 ## 0.8.0
 
 - `/cleanup` → `/cleanup confirm` (Telegram, **opt-in, off by default**): batch-cleans conversations that no Telegram topic is bound to. Preview first (title / age / cascade count / size, oldest first), then a 60-second text confirmation; deletions reuse the same trash → cascade → audit pipeline.

@@ -116,7 +116,7 @@ telegramTopicsRef = run.host.provided.telegramTopics
 assert.ok(typeof telegramTopicsRef?.extend === 'function', 'bot 必須提供 telegramTopics.extend')
 
 const { apply } = await import('../src/index.js')
-apply(ctx, { telegram: { cleanupEnabled: true } })
+apply(ctx, { telegram: { commands: ['trash', 'restore', 'purge', 'cleanup'] } })
 
 // ---- 小工具 ----
 const sentTexts = () => run.telegram.calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.body?.text ?? ''))
@@ -247,10 +247,16 @@ console.log('ok: 邊界回覆')
   const caps = []
   const fakeTopics = { extend: (def) => { caps.push(def); return { dispose() {} } }, topics: () => [] }
   const baseOps = { deleteSession: async () => ({}), listTrash: async () => [], restoreSession: async () => ({}), purge: async () => ({}) }
+  const withCleanup = { ...baseOps, listUnbound: async () => ({ items: [] }) }
+  // 白名單制：預設（不給 enabled）零註冊——蝦咪等本機部署的保證
   registerTelegramBridge({ telegramTopics: fakeTopics, ops: baseOps })
-  registerTelegramBridge({ telegramTopics: fakeTopics, ops: { ...baseOps, listUnbound: async () => ({ items: [] }) } })
-  assert.ok(!caps[0].commands.some((c) => c.command === 'cleanup'), '未開 cleanupEnabled 不得註冊 /cleanup')
-  assert.ok(caps[1].commands.some((c) => c.command === 'cleanup'), '開 cleanupEnabled 應註冊 /cleanup')
+  // VPS 組合：cleanup+restore+purge，無 trash
+  registerTelegramBridge({ telegramTopics: fakeTopics, ops: withCleanup, enabled: ['cleanup', 'restore', 'purge'] })
+  // 列了 cleanup 但宿主沒給 listUnbound → 該條不掛
+  registerTelegramBridge({ telegramTopics: fakeTopics, ops: baseOps, enabled: ['cleanup'] })
+  assert.equal(caps.length, 1, `只有白名單非空且宿主半就緒才該 extend，實得 ${caps.length}`)
+  const names = caps[0].commands.map((c) => c.command).sort()
+  assert.deepEqual(names, ['cleanup', 'purge', 'restore'], 'VPS 白名單：cleanup/restore/purge 三條，無 trash；缺 listUnbound 的 cleanup 不掛')
 }
 console.log('ok: /cleanup 註冊受開關控制')
 

@@ -41,7 +41,7 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 9. **最近活動時間**（v0.6.1）：取工作階段日誌檔案的 mtime。此前取的是目錄 mtime——日誌是原地追加，目錄時間只在新增/刪除檔案時才變，長期使用的工作階段會被排到末尾、落進「30 天未動」篩選
 10. **介面放行**（v0.6.1）：外掛路由與官方 `/api` 走同一套 Host/Origin 驗證和瀏覽器認證（沿用 DSH 的 `connection.requestRejection`），防 DNS rebinding。因此 `curl` 等不帶登入 Cookie 的請求會得到 401：請透過 `dsh web` 列印的位址存取；用非本機位址的網域存取時，需將它加入 `trustedHosts`（與官方 `/api` 的要求相同）
 
-**Telegram 指令**（v0.7.0，選配）：同 profile 安裝了 [@soffits/dsh-telegram-bot](https://www.npmjs.com/package/@soffits/dsh-telegram-bot) 時，外掛透過其官方 `telegramTopics.extend()` 擴充 API 自動註冊三個指令（不改造 bot、升級 bot 不受影響；指令自動進 bot 的指令選單與 `/help`；第四個 `/cleanup` 需顯式開關）：
+**Telegram 指令**（v0.7.0，選配）：同 profile 安裝了 [@soffits/dsh-telegram-bot](https://www.npmjs.com/package/@soffits/dsh-telegram-bot) 時，外掛透過其官方 `telegramTopics.extend()` 擴充 API 自動註冊三個指令（不改造 bot、升級 bot 不受影響；指令自動進 bot 的指令選單與 `/help`；四個指令全部由白名單顯式啟用）：
 
 | 指令 | 行為 |
 |---|---|
@@ -50,17 +50,23 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 | `/purge <n\|all>` → `/purge confirm` | 永久刪除該根**及其連帶子項**，兩段式確認（WebUI 的單項 purge 語意不變） |
 | `/cleanup` → `/cleanup confirm` | **（v0.8.0，預設關閉）**批次清理「未綁定主題」的對話：預覽清單（標題/年齡/級聯/體積）→ 確認後級聯進回收筒。資格四重閘：不在任何主題綁定表（含 All/私聊）、非綁定對話的血緣親屬、非執行中（執行中者連坐其子代理）、預覽人工過目。**只適用純 VPS 部署**——本機（電腦也在用 DSH）上「沒綁 telegram」不等於「沒人用」，預設別開 |
 
-`/cleanup` 開關（預設 off，本機部署天然沒有此指令）：
+**指令白名單**（預設全關——本機部署零掛載，Telegram 端純聊天；刪除走本機 web 面板）：
 
 ```yaml
-# 部署方在 profile 的 cordis.patch.yml 覆蓋本外掛 row 的 config 才啟用
+# 部署方在 profile 的 cordis.patch.yml 覆蓋本外掛 row 的 config 才掛指令。
+# 純 VPS 部署（無電腦端使用）的推薦組合：
 - insert:
     - id: session-delete
       name: dsh-session-delete
       config:
         telegram:
-          cleanupEnabled: true
+          commands:
+            - cleanup   # 列了它，宿主半的未綁定掃描才同時啟用
+            - restore
+            - purge
 ```
+
+`commands` 可列 `cleanup`/`restore`/`purge`/`trash` 任意子集；沒列的指令不註冊（不進 bot 菜單與 `/help`）。`/trash`（刪除當前主題對話）在主題＝生命週期根的模型下多屬多餘，VPS 一般不列。舊開關 `cleanupEnabled: true` 仍相容，等價 `commands: [cleanup]`。
 
 推薦姿勢（主題＝生命週期的根）：整個主題不要了 → `/topic delete <名稱>`（bot 指令，會順手清掉綁定）→ 之後 `/cleanup` 一次收荒。**不要在 Telegram 介面直接刪主題**——bot 收不到通知，綁定變幽靈、存檔會被清理清單跳過（上游對账支援後自愈）。
 

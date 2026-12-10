@@ -177,11 +177,18 @@ function encodeEntrySegment(raw) {
 // ---------------------------------------------------------------------------
 
 export function apply(ctx, config) {
-  // /cleanup（清理未綁定）開關：預設 off，由部署方在 patch row 显式開
-  //   config: { telegram: { cleanupEnabled: true } }
-  // 定位：純 VPS（dsh + telegram bot、無電腦端）才適合——本機部署裡
-  // 「沒綁 telegram」不等於「沒人用」（網頁/GUI 的 session 永遠未綁定）。
-  const cleanupEnabled = config?.telegram?.cleanupEnabled === true
+  // Telegram 指令白名單：config.telegram.commands = ["cleanup","restore","purge","trash"] 的子集，
+  // 預設全關——本機部署（電腦上有 web 面板）零掛載；純 VPS 部署按需要列。
+  // 舊開關 cleanupEnabled: true 仍相容，等價 commands: ["cleanup"]。
+  const telegramConfig = config?.telegram ?? {}
+  let telegramCommands
+  if (Array.isArray(telegramConfig.commands)) {
+    telegramCommands = telegramConfig.commands.filter((name) => typeof name === 'string')
+  } else if (telegramConfig.cleanupEnabled === true) {
+    telegramCommands = ['cleanup']
+  } else {
+    telegramCommands = []
+  }
   /** 快取的 DSH home（trash 根的父目錄）。 */
   let cachedHome = null
 
@@ -1354,15 +1361,15 @@ export function apply(ctx, config) {
   // 舊宿主回退 ctx.get + effect（apply 時已就緒才掛）。
   // -------------------------------------------------------------------------
   const telegramOps = { deleteSession, listTrash, restoreSession, purge }
-  if (cleanupEnabled) telegramOps.listUnbound = listUnboundSessions
+  if (telegramCommands.includes('cleanup')) telegramOps.listUnbound = listUnboundSessions
   if (typeof ctx.inject === 'function') {
     ctx.inject(['telegramTopics'], (scoped) => {
-      registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps })
+      registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps, enabled: telegramCommands })
     })
   } else {
     const telegramTopics = ctx.get('telegramTopics')
     if (typeof telegramTopics?.extend === 'function') {
-      ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps }))
+      ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps, enabled: telegramCommands }))
     }
   }
 
