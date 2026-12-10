@@ -1360,15 +1360,18 @@ export function apply(ctx, config) {
   // 沿用 bot 自己的雙軌慣例：新宿主走 ctx.inject（服務何時就緒何時掛），
   // 舊宿主回退 ctx.get + effect（apply 時已就緒才掛）。
   // -------------------------------------------------------------------------
+  let telegramTopicsLive = null
   const telegramOps = { deleteSession, listTrash, restoreSession, purge }
   if (telegramCommands.includes('cleanup')) telegramOps.listUnbound = listUnboundSessions
   if (typeof ctx.inject === 'function') {
     ctx.inject(['telegramTopics'], (scoped) => {
+      telegramTopicsLive = scoped.telegramTopics
       registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps, enabled: telegramCommands })
     })
   } else {
     const telegramTopics = ctx.get('telegramTopics')
     if (typeof telegramTopics?.extend === 'function') {
+      telegramTopicsLive = telegramTopics
       ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps, enabled: telegramCommands }))
     }
   }
@@ -1388,7 +1391,17 @@ export function apply(ctx, config) {
         busy = true
         try {
           const home = await dshHome()
-          const tt = typeof ctx.get('telegramTopics')?.topics === 'function' ? ctx.get('telegramTopics') : null
+          // 嚴格宿主的 ctx.get 對未宣告服務會拋——橋接 inject 就緒的引用優先，
+          // ctx.get 只做 best-effort 兜底。
+          let tt = typeof telegramTopicsLive?.topics === 'function' ? telegramTopicsLive : null
+          if (tt === null) {
+            try {
+              const got = ctx.get('telegramTopics')
+              if (typeof got?.topics === 'function') tt = got
+            } catch {
+              /* 未宣告就取不到：還有 state.json 路 */
+            }
+          }
           let stateReadable = true
           try {
             await readFile(join(home, 'telegram', 'state.json'), 'utf8')
