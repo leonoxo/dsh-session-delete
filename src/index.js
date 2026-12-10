@@ -1440,14 +1440,18 @@ export function apply(ctx, config) {
           for (const id of swept) delete plan.firstSeen[id]
           await writeFile(stateFile, JSON.stringify(plan.firstSeen))
           await audit('auto-cleanup', { days: autoCleanupDays, count: trashed, truncated: plan.truncated, ids: swept })
-        } catch {
-          /* 單輪失敗靜默，下輪再試 */
+        } catch (error) {
+          try {
+            ctx.logger?.warn?.('session-delete auto-cleanup tick failed', error)
+          } catch {
+            /* 日誌不可用也只能這樣 */
+          }
         } finally {
           busy = false
         }
       }
       const timer = setInterval(() => { void tick() }, 6 * 3_600_000)
-      const kickoff = setTimeout(() => { void tick() }, 5 * 60_000)
+      const kickoff = setTimeout(() => { void tick() }, 60_000)
       return () => {
         clearInterval(timer)
         clearTimeout(kickoff)
