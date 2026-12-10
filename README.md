@@ -62,6 +62,8 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
           cleanupEnabled: true
 ```
 
+推薦姿勢（主題＝生命週期的根）：整個主題不要了 → `/topic delete <名稱>`（bot 指令，會順手清掉綁定）→ 之後 `/cleanup` 一次收荒。**不要在 Telegram 介面直接刪主題**——bot 收不到通知，綁定變幽靈、存檔會被清理清單跳過（上游對账支援後自愈）。
+
 確認採文字兩段式（沿用 bot 自身 `/topic wipe confirm` 的慣例），每主題各自記帳、60 秒過期。私聊與 All 主體的綁定透過 bot 持久化狀態檔唯讀解析（其 `topics()` 服務按設計只暴露論壇主題）。權限繼承 bot 的 `allowedUsers` 白名單——白名單外的人發指令根本到不了外掛。
 
 

@@ -31,3 +31,11 @@
 - **需求**：宿主級 `session.delete(id, {cascade})` 內建卸載 live agent；或最小化
   只給 `agents.dispose(id)`。
 - **動機**：生命週期語義收編到宿主後，本外掛可退化為純回收筒/管理 UI 層。
+
+## 4. 主題存活對账（bot）——手動刪主題的幽靈綁定自愈
+
+- **現狀**：使用者在 Telegram 介面直接刪主題（繞過 `/topic delete`）時 bot 收不到通知，
+  `state.threads` 的綁定成為幽靈；下游（如本外掛 /cleanup）按「寧漏不清」把幽靈綁定
+  視為仍綁定，該會話存檔永遠進不了清理候選。
+- **需求**：啟動時（可選：週期性）用 `getForumTopicInfo` 對 `state.threads` 逐筆對账，
+  topic gone 即呼叫既有 `forgetGoneTopic` 清理。機器全現成，只差一個呼叫點。
