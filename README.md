@@ -63,8 +63,10 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
           autoCleanupDays: 3   # 領回窗按「誤刪當下想不起來」的記憶曲線定，長留無益
 # 生命週期全自動：主題不要了 → bot 的 /topic delete（綁定即時解除）→
 # 存檔連續「失綁無人領」滿 N 天（上例 3）自動進回收筒（期間用 /sessions
-# 綁回即續命、計時作廢）→ 回收筒再 14 天由 retention 永久清除——後段是
-# 自動化自身的保險絲（用戶看不見、MB 級成本），與領回窗分開調。
+# 綁回即續命、計時作廢）→ 回收筒再滿 3 天由 retention（每日掃描）永久清除——
+# 從刪主題到物理抹除 ≤7 天，全部視窗都縮到「說得出、記得住」的尺度。
+# 注意：橋接指令的提示文案內寫死的「14 天」是佔位口徑，實際保留期以部署側
+# retention 為準。
 # Telegram 端一條指令都不用掛；
 # /cleanup /restore /purge /trash 属 admin 工具，要用時加進 commands 白名單，
 # 或 SSH 開隧道走回收筒網頁面板。
