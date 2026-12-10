@@ -62,6 +62,7 @@
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { registerTelegramBridge } from './telegram.js'
 
 export const name = 'session-delete'
 export const inject = ['webServer', 'sessionPersistence', 'workspaceRegistry', 'agents']
@@ -1302,6 +1303,24 @@ export function apply(ctx) {
       }),
     }),
   )
+
+  // -------------------------------------------------------------------------
+  // Telegram 橋接（選配）：同 profile 掛了 @soffits/dsh-telegram-bot 時，
+  // 往 bot 的指令表加 /trash /restore /purge（src/telegram.js）。
+  // 沿用 bot 自己的雙軌慣例：新宿主走 ctx.inject（服務何時就緒何時掛），
+  // 舊宿主回退 ctx.get + effect（apply 時已就緒才掛）。
+  // -------------------------------------------------------------------------
+  const telegramOps = { deleteSession, listTrash, restoreSession, purge }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['telegramTopics'], (scoped) => {
+      registerTelegramBridge({ telegramTopics: scoped.telegramTopics, ops: telegramOps })
+    })
+  } else {
+    const telegramTopics = ctx.get('telegramTopics')
+    if (typeof telegramTopics?.extend === 'function') {
+      ctx.effect(() => registerTelegramBridge({ telegramTopics, ops: telegramOps }))
+    }
+  }
 
   // 宿主重啟時 reconcile 一次歷史歸檔 ghost（fire-and-forget）。
   // 此刻所有使用者端都將以全新基線重建 list store，已刪工作階段的行不復存在，

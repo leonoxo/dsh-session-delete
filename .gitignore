@@ -1,8 +1,3 @@
-# 打包产物
-*.tgz
-
-# 依赖与本地调试痕迹
-node_modules/
-.DS_Store
 *.log
 .npm-cache/
+node_modules/

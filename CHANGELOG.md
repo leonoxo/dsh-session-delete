@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- Telegram bridge (optional): when the same profile runs `@soffits/dsh-telegram-bot`, the plugin now registers three slash commands on it through the official `telegramTopics.extend()` extension API — no fork, no source patch, the bot's own command menu and `/help` pick them up automatically:
+  - `/trash` → `/trash confirm` — moves the conversation bound to the current topic into the trash (same archive → cascade → audit pipeline as the Web UI; running sessions are refused with a plain-language hint to `/stop` first, and the confirmation is bound to the session id so a `/new` mid-confirmation cancels it)
+  - `/restore` lists numbered trash roots; `/restore <n>` restores one with its cascaded children
+  - `/purge <n|all>` → `/purge confirm` permanently deletes, cascading into the root's `cascadeOf` children (the bridge adds the cascade so the Web UI's single-entry purge semantics stay untouched)
+- Two-step text confirmation follows the bot's own `/topic wipe confirm` idiom; confirmations are per-topic with a 60-second expiry. Strings are zh-TW with an English fallback, matching the plugin's zh-TW positioning.
+- Wiring mirrors the bot's own dual pattern: `ctx.inject(['telegramTopics'], …)` on hosts that support reactive service injection, falling back to `ctx.get` + `ctx.effect` otherwise; profiles without the bot are unaffected.
+- `test/telegram-smoke.mjs`: end-to-end smoke against the bot's official fake (`@soffits/dsh-telegram-bot/testing`) — real command dispatch through a real bot loop against a real trash pipeline on a temporary `DSH_HOME`: trash → verify dir moved + audit line → `/restore 1` back → `/purge` cascade flow.
+
 ## 0.6.1
 
 - Fix: a session's "last activity" time (`mtimeMs`) now comes from its log file instead of its directory. A directory's mtime only changes when a file is created or deleted inside it, while logs are appended in place and `session.lock` is a persistent lease file, so long-lived sessions were sorted and filtered ("30 天未动") as if untouched since first opened. The log is already `stat`-ed for the record cache, so this costs no extra I/O; sessions without a readable log fall back to the directory mtime as before

@@ -15,6 +15,9 @@ cd "$ROOT"
 
 REF="${1:-upstream/main}"
 FILES=(src README.md test package.json)
+# 本 fork 自有、上游不存在的重要檔案：上游蓋回工作區後一律用 HEAD 還原，
+# 免得 refresh 一步就把 fork 功能淹掉（v0.7.0 Telegram 橋接等）。
+FORK_FILES=(src/telegram.js test/telegram-smoke.mjs)
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 
@@ -29,6 +32,10 @@ else
 fi
 # 只還原工作區、不動 index：之後的 git diff 就是「這次上游改了什麼、翻成什麼」
 git restore --source="$REF" --worktree -- "${FILES[@]}"
+# fork 獨有檔案用 fork 自己的 HEAD 蓋回（上游沒有這些路徑，上一條會把它們移走）
+if [[ ${#FORK_FILES[@]} -gt 0 ]]; then
+  git restore --source=HEAD --worktree -- "${FORK_FILES[@]}" 2>/dev/null || true
+fi
 
 bold "[2/5] 簡轉繁 + 臺灣詞表"
 python3 tools/localize-tw.py
@@ -52,8 +59,11 @@ echo "  git --no-pager diff -- src README.md | grep '^[+-]' | grep -v '^[+-][+-]
 bold "[5/5] 下一步"
 cat <<'EOF'
   1) 版號若變了，確認 package.json / CHANGELOG 沒被翻譯規則動到（產生器只碰中文）
-  2) 有新的簡體用語？加進 tools/terminology-tw.json 再重跑 python3 tools/localize-tw.py
-  3) 提交並推回自己的 fork：
+  2) ⚠️ fork 自有內容可能被上游版蓋掉，逐一確認：package.json（test 腳本、
+     devDependencies @soffits/dsh-telegram-bot）、README.md（Telegram 指令節）。
+     被蓋掉就 `git checkout HEAD -- <檔>` 後手動合併上游的變更
+  3) 有新的簡體用語？加進 tools/terminology-tw.json 再重跑 python3 tools/localize-tw.py
+  4) 提交並推回自己的 fork：
        git add -A && git commit -m 'i18n(tw): 對齊上游 <ref>' && git push origin HEAD
-  4) 重啟 DeepSeek Harness（link 安裝，重啟即生效，不必重裝外掛）
+  5) 重啟 DeepSeek Harness（link 安裝，重啟即生效，不必重裝外掛）
 EOF

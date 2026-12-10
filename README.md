@@ -41,6 +41,17 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 9. **最近活動時間**（v0.6.1）：取工作階段日誌檔案的 mtime。此前取的是目錄 mtime——日誌是原地追加，目錄時間只在新增/刪除檔案時才變，長期使用的工作階段會被排到末尾、落進「30 天未動」篩選
 10. **介面放行**（v0.6.1）：外掛路由與官方 `/api` 走同一套 Host/Origin 驗證和瀏覽器認證（沿用 DSH 的 `connection.requestRejection`），防 DNS rebinding。因此 `curl` 等不帶登入 Cookie 的請求會得到 401：請透過 `dsh web` 列印的位址存取；用非本機位址的網域存取時，需將它加入 `trustedHosts`（與官方 `/api` 的要求相同）
 
+**Telegram 指令**（v0.7.0，選配）：同 profile 安裝了 [@soffits/dsh-telegram-bot](https://www.npmjs.com/package/@soffits/dsh-telegram-bot) 時，外掛透過其官方 `telegramTopics.extend()` 擴充 API 自動註冊三個指令（不改造 bot、升級 bot 不受影響；指令自動進 bot 的指令選單與 `/help`）：
+
+| 指令 | 行為 |
+|---|---|
+| `/trash` → `/trash confirm` | 把**此主題绑定的對話**移入資源回收筒（走同一條歸檔/級聯/審計流水線）；執行中的對話會被擋下並提示先 `/stop`；確認有效於原 session，期間 `/new` 過則自動取消。完成後發 `/new` 開新對話 |
+| `/restore` → `/restore <n>` | 列出回收筒根項目編號清單（連帶子項不佔編號）；按編號還原，連帶子項一併歸位 |
+| `/purge <n\|all>` → `/purge confirm` | 永久刪除該根**及其連帶子項**，兩段式確認（WebUI 的單項 purge 語意不變） |
+
+確認採文字兩段式（沿用 bot 自身 `/topic wipe confirm` 的慣例），每主題各自記帳、60 秒過期。私聊與 All 主體的綁定透過 bot 持久化狀態檔唯讀解析（其 `topics()` 服務按設計只暴露論壇主題）。權限繼承 bot 的 `allowedUsers` 白名單——白名單外的人發指令根本到不了外掛。
+
+
 **舊版 DSH 回退**：線上解除歸檔走 workspaceRegistry 內部狀態機，外掛啟動時自動探測能力；不可用時隱藏還原入口，可在 DSH 停止時執行 `node tools/unhide.mjs <sessionId>` 離線找回。舊版同樣無法在重啟時清理歸檔 ghost（能力缺失時 reconcile 靜默跳過）。
 
 **任意渠道 id（IM 等）**：DSH 核心約定 SessionId 是 unvalidated 字串（核心寫入磁碟前也一律轉義），外掛同理——id 白名單隻做防注入（`/ \ 空白` 等仍拒絕），不假設字元集。含 `:`/`@` 的 IM 渠道 id（如 `im:weixin_...@im.wechat`）可正常刪除/還原；資源回收筒項目名用與核心 `encodeSegment` 相同的 `~XXXX` 轉義（Windows 保留字元安全），還原/清空的工作階段 id 始終取自項目內 `meta.json`，絕不反解項目名。
